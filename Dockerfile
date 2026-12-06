@@ -9,7 +9,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o portfolio .
 
 # Pinned so a base-image release can't change production underneath us;
 # Dependabot proposes bumps.
-FROM alpine:3.21
+FROM alpine:3.24
 # Run as a non-root user. wish generates the SSH host key at startup (or reads
 # it from $SSH_HOST_KEY), so no openssh tooling is needed in the image. Timezone
 # data is embedded in the binary (time/tzdata), and the GitHub fetch needs CA
