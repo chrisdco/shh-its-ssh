@@ -21,7 +21,10 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 - A live **guestbook** wall with real-time presence — see who else is connected right now and leave a mark everyone sees instantly.
 - **Reflections** render as scrollable, styled Markdown (via [glamour](https://github.com/charmbracelet/glamour)).
 - Animated ASCII name with a twinkling starfield on the landing page.
-- Keyboard-driven navigation between **Creations**, **Reflections**, **Contacts**, and the **Guestbook**.
+- A black-and-white portrait rendered live from a photo in the terminal's text color, sized to your window — shaded blocks, braille dither, or ASCII (press `p`).
+- A **Claude Code–style console** (press `/` on the home page): a prompt with slash-command completion, history, and a transcript — `/projects`, `/project vimtex`, `/now`, `/theme amber`, `/help`.
+- **Creations** browser with a live "recently pushed" line pulled from the GitHub API.
+- Keyboard-driven navigation between **Creations**, **Contacts**, the **Guestbook** and the **Console** (**Reflections** appears once an essay is published).
 - Switchable color themes (teal, amber, synthwave, mono) — press `t` anytime.
 - Clickable links (OSC&nbsp;8 hyperlinks) in supporting terminals.
 - Per-session color-profile detection (truecolor / 256 / ANSI / mono).
@@ -35,6 +38,8 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 | `←` `→` / `tab` / `h` `l` | Move between sections (home) |
 | `↑` `↓` / `k` `j` | Move within a list / scroll an article |
 | `enter` | Open the selected section / item |
+| `p` | Cycle the portrait style (photo / dither / ascii) on the home page |
+| `/` | Open the console (home page) |
 | `t` | Cycle the color theme |
 | `esc` | Go back |
 | `q` / `ctrl+c` | Quit |
@@ -47,6 +52,8 @@ The portfolio also answers like a CLI, so it works from scripts and pipes:
 ssh <host> whoami      # short bio
 ssh <host> social      # contact links
 ssh <host> resume      # plaintext resume
+ssh <host> projects    # selected projects
+ssh <host> now        # recently pushed repos (live from GitHub)
 ssh <host> help        # all commands
 ssh <host> | less      # plaintext portfolio (no terminal needed)
 ```
@@ -82,6 +89,8 @@ git-ignored and must never be committed).
 | --- | --- | --- |
 | `PORT` | `23234` | TCP port to listen on. |
 | `SSH_HOST_KEY` | _(unset)_ | PEM-encoded ed25519 private key used as the server's host key. Set this to a stable value so the host identity survives redeploys. |
+| `GREETING_TZ` | `Asia/Kolkata` | Timezone for the time-of-day greeting (SSH doesn't reveal the visitor's). |
+| `GITHUB_LIVE` | _(on)_ | Set to `0` to stop the hourly fetch of recently pushed repos from the GitHub API. |
 | `DATA_DIR` | _(unset)_ | Directory for persisting the guestbook + visit count. Unset → in-memory only (resets on restart). Point it at a mounted volume to make them durable. |
 
 Session limits (`idleTimeout`, `maxTimeout`), per-IP connection rate limiting,

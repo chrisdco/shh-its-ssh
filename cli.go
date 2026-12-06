@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing/fstest"
+	"time"
 
 	"github.com/charmbracelet/ssh"
 	"github.com/pkg/sftp"
@@ -16,7 +17,10 @@ import (
 // Used by both the TUI (main.go) and the non-interactive surfaces below, so the
 // bio/links live in exactly one place.
 
-const fullName = "Chris Dcosta"
+const (
+	fullName = "Chris Dcosta"
+	email    = "chrisdcosta.work@gmail.com"
+)
 
 const (
 	bioLead  = "is a software engineer focused on backend systems: APIs, data pipelines, realtime features, and the cloud infrastructure they run on."
@@ -29,25 +33,40 @@ type contact struct {
 	short, name, display, url string
 }
 
+// Ordered by what a recruiter or collaborator reaches for first.
 var contacts = []contact{
-	{"IG", "Instagram", "instagram.com/chrisdcosta777", "https://instagram.com/chrisdcosta777"},
+	{"EM", "Email", email, "mailto:" + email},
 	{"LI", "LinkedIn", "linkedin.com/in/chrisdco", "https://www.linkedin.com/in/chrisdco/"},
 	{"GH", "GitHub", "github.com/chrisdco", "https://github.com/chrisdco"},
-	{"X ", "X", "x.com/chrisdcodes", "https://x.com/chrisdcodes"},
 	{"WW", "Website", "chrisdco.vercel.app", "https://chrisdco.vercel.app"},
+	{"X ", "X", "x.com/chrisdcodes", "https://x.com/chrisdcodes"},
+	{"IG", "Instagram", "instagram.com/chrisdcosta777", "https://instagram.com/chrisdcosta777"},
 }
 
-const repoURL = "https://github.com/chrisdco/shh-its-ssh"
+const (
+	githubUser = "chrisdco"
+	repoURL    = "https://github.com/chrisdco/shh-its-ssh"
+)
 
 type creation struct {
-	name, summary, url string
+	name, tech, summary, url string
 }
 
+// creations is curated by hand (flagship work first); the live "recently
+// pushed" line under it comes from the GitHub API (see github.go).
 var creations = []creation{
-	{"VimTex", "Realtime collaborative LaTeX editor with Vim keybindings and an AI assistant (Yjs, Cloudflare Durable Objects).", "https://github.com/chrisdco/VimTex"},
-	{"Incline", "Offline-first strength training app with an outbox-based sync engine and explainable coaching.", "https://github.com/chrisdco/incline"},
-	{"Buds", "Live group maps over private realtime channels, with location never stored server-side.", "https://github.com/chrisdco/buds"},
-	{"shh-its-ssh", "This portfolio, served over SSH.", repoURL},
+	{"VimTex", "TypeScript · Yjs · Durable Objects", "Realtime collaborative LaTeX editor with Vim keybindings, shared rooms, live KaTeX preview, and an AI assistant.", "https://github.com/chrisdco/VimTex"},
+	{"Incline", "TypeScript · offline-first", "Strength training app with an outbox-based sync engine, progressive-overload coaching, and explainable suggestions.", "https://github.com/chrisdco/incline"},
+	{"Buds", "TypeScript · realtime", "Live maps for small groups over private realtime channels — location is never stored server-side.", "https://github.com/chrisdco/buds"},
+	{"gate", "Java · Spring Boot · Redis", "API gateway with JWT auth, Redis rate limiting, caching, idempotency keys, and graceful degradation.", "https://github.com/chrisdco/gate"},
+	{"mint", "JavaScript · CRDT", "Logoot-inspired sequence CRDT playground: two clients editing offline, converging on sync. Zero dependencies.", "https://github.com/chrisdco/mint"},
+	{"twin", "Expo · widgets · E2E", "A quieter way to feel close: ambient-presence widgets for two paired people, end-to-end encrypted.", "https://github.com/chrisdco/twin"},
+	{"scribe", "TypeScript · LiveKit · Whisper", "Real-time, language-aware referee for group voice calls, built on LiveKit and faster-whisper.", "https://github.com/chrisdco/scribe"},
+	{"circuit-digitization", "Python · CV", "Deterministic pipeline turning hand-drawn circuit schematics into SPICE netlists, with a human-verified benchmark.", "https://github.com/chrisdco/circuit-digitization"},
+	{"FortiAgent", "Python · LLM agents", "Agent that turns plain instructions into safe FortiGate firewall workflows.", "https://github.com/chrisdco/FortiAgent"},
+	{"auto", "Rust · Tauri", "Windows-first, local-first voice and automation layer: dictate anywhere, drive apps and macros by voice.", "https://github.com/chrisdco/auto"},
+	{"devsecops-inic", "Jenkins · K8s · Terraform", "DevSecOps CI/CD pipeline with Jenkins, Docker, Kubernetes, and Terraform on Azure.", "https://github.com/chrisdco/devsecops-inic"},
+	{"shh-its-ssh", "Go · Charm", "This portfolio, served over SSH — live presence, a shared guestbook, and a photo rendered in text.", repoURL},
 }
 
 // ── Downloadable assets (served read-only over scp) ───────────────────────────
@@ -59,7 +78,11 @@ func vCard() string {
 	b.WriteString("FN:" + fullName + "\r\n")
 	b.WriteString("N:Dcosta;Chris;;;\r\n")
 	b.WriteString("TITLE:Software Engineer\r\n")
+	b.WriteString("EMAIL;TYPE=INTERNET:" + email + "\r\n")
 	for _, c := range contacts {
+		if strings.HasPrefix(c.url, "mailto:") {
+			continue // already the EMAIL field
+		}
 		b.WriteString("URL:" + c.url + "\r\n")
 	}
 	b.WriteString("NOTE:Software engineer focused on backend systems. You found this over SSH.\r\n")
@@ -130,6 +153,28 @@ func linksText() string {
 	return b.String()
 }
 
+func projectsText() string {
+	var b strings.Builder
+	for _, c := range creations {
+		fmt.Fprintf(&b, "%s  (%s)\n  %s\n  %s\n\n", c.name, c.tech, c.summary, c.url)
+	}
+	return b.String()
+}
+
+func nowText() string {
+	recent := recentActivity()
+	if len(recent) == 0 {
+		return "Couldn't reach GitHub just now — see https://github.com/" + githubUser + "\n"
+	}
+	var b strings.Builder
+	b.WriteString("Recently pushed on GitHub:\n")
+	now := time.Now()
+	for _, r := range recent {
+		fmt.Fprintf(&b, "  %-22s %-9s %s\n", r.name, ago(r.pushed, now), r.desc)
+	}
+	return b.String()
+}
+
 func helpText() string {
 	return strings.Join([]string{
 		fullName + " — this portfolio is an SSH app.",
@@ -139,6 +184,8 @@ func helpText() string {
 		"  ssh <host> whoami     print a short bio",
 		"  ssh <host> social     print contact links",
 		"  ssh <host> resume     print a plaintext resume",
+		"  ssh <host> projects   list selected projects",
+		"  ssh <host> now        what I've been pushing lately (live from GitHub)",
 		"  ssh <host> repo       link to this project's source",
 		"  ssh <host> help       show this help",
 		"",
@@ -169,6 +216,10 @@ func runCommand(args []string) (string, int) {
 		return resumeText(), 0
 	case "repo", "source", "code":
 		return repoURL + "\n", 0
+	case "projects", "creations", "work":
+		return projectsText(), 0
+	case "now":
+		return nowText(), 0
 	default:
 		return "unknown command: " + args[0] + "\n\n" + helpText(), 2
 	}

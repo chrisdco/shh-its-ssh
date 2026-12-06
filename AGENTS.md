@@ -10,8 +10,21 @@ interactive TUI instead of a website. It's a single Go binary built on
 [Charm](https://charm.sh): `wish` (SSH server) → `bubbletea` (TUI runtime) →
 `lipgloss` (styling).
 
-Everything lives in **`main.go`** (one file on purpose — it's small). Tests are
-in **`main_test.go`**.
+One `main` package, split by concern:
+
+| File | What |
+| --- | --- |
+| `main.go` | Model / Update / View, pages, themes, Snake, article reader, server bootstrap |
+| `cli.go` | Shared content (bio, contacts, creations) + CLI commands, plaintext, scp/sftp assets |
+| `presence.go` | Live hub (presence, guestbook), `teaMiddleware`, per-session `newModel` |
+| `portrait.go` | Monochrome portrait renderer (`assets/portrait.png`) |
+| `console.go` | Claude Code–style console page |
+| `github.go` | Hourly "recently pushed" fetch |
+| `ratelimit.go` / `store.go` | Abuse limits / guestbook persistence |
+| `tools/portrait/prep.py` | Regenerates the portrait asset (dev-only, not built) |
+
+Tests sit next to what they cover (`main_test.go`, `portrait_test.go`,
+`console_test.go`).
 
 ## Runtime shape
 
@@ -58,9 +71,11 @@ atomically to `$DATA_DIR/guestbook.json` and loaded in `newHub`. With `DATA_DIR`
 unset or not writable the store is a no-op (in-memory only) — the app always boots.
 
 **Abuse protection** (`ratelimit.go`): `rateLimitMiddleware` rejects an IP that
-opens more than `connsPerMin` connections/minute; `hub.post` throttles posts per
-IP (`postsPerMin`); the model enforces a per-session `postCooldown`. `limiter` is
-a generic per-key sliding window reused for both.
+opens more than `connsPerMin` connections/minute (proxy/NAT addresses get the
+larger `sharedConnsPerMin`, see Content plumbing); `hub.post` throttles posts per
+key (`postsPerMin`); the model enforces a per-session `postCooldown`. `limiter` is
+a generic per-key sliding window reused for both, and sweeps stale keys past
+`maxTrackedKeys`.
 
 The model handles `hubMsg` by storing the snapshot in `m.presence`; the home
 screen shows a live count and `pageGuestbook` renders the wall + a text input
@@ -89,7 +104,7 @@ Standard Elm architecture: `Init` / `Update(msg) -> (model, cmd)` / `View() -> s
 
 `page` is an enum that selects which `view*()` renders and how keys are handled in
 `Update`. Pages: `pageBoot` (intro), `pageHome` (landing), `pageReflections`,
-`pageArticle`, `pageContacts`, `pageCreations`, plus the hidden `pageSnake` and
+`pageArticle`, `pageContacts`, `pageCreations`, `pageGuestbook`, `pageConsole`, plus the hidden `pageSnake` and
 `pageSecret`.
 
 ### Animation: the tick + epoch pattern
@@ -118,30 +133,80 @@ checks for hidden sequences via `endsWith`:
 `pageSecret` shows a secret-hunt meter (`secretsFound` / `totalSecrets`). Update
 `totalSecrets` if you add another egg.
 
+## Portrait (`portrait.go`)
+
+The home-page portrait is rendered at runtime from one embedded grayscale
+tone map, `assets/portrait.png` (cropped, black-pointed, mild CLAHE —
+regenerate with `tools/portrait/prep.py`). It is **monochrome by design**: every
+glyph is a shade of the theme's *text* color (`theme.fg`), never full color.
+Tones below `blackCut` are left empty so the subject floats on the terminal's own
+background. Three styles, cycled with `p` on home (`model.portrait`):
+
+- **photo** (default) — each cell is sampled as 4×8 subpixels and the
+  best-fitting block glyph (halves, quadrants, eighths) is chosen with a
+  two-tone least-squares fit (chafa-style). Needs 256 colors or truecolor; on
+  16-color/mono terminals `renderPortrait` falls back to dither.
+- **dither** — unsharp + S-curve, then Atkinson-dithered braille (2×4 dots).
+- **ascii** — a short density ramp (` .:-=+*#%@`), shaded by tone.
+
+`renderPortrait` caches by (style, rows, color profile, tint) since the home page
+redraws every tick. **Keep the portrait off the animated lines**: the name
+banner sits above the portrait+bio row so bubbletea's line diff never resends the
+photo (a shaded photo beside an animated line costs ~150 KB/s per visitor).
+The Dockerfile must `COPY assets` — `go:embed` fails the build otherwise.
+
+## Console (`console.go`)
+
+`pageConsole` is a Claude Code–style view over the same content: a welcome
+panel, a transcript (`consoleState.log`), a bordered prompt with slash-command
+suggestions (filtered by prefix; ↑/↓ select, tab completes, enter runs the
+highlighted one), ↑/↓ command history, and a status line. Commands live in
+`consoleCmds` — add one there and it shows up in `/help` and completion. Free
+text that names a project shows that project; anything else gets a friendly
+"not a chatbot" reply. Global `t` is suppressed here (and in the guestbook)
+because the visitor is typing.
+
+## Content plumbing
+
+- `homeNav()` is computed: **Reflections** only appears once an `article` has a
+  `body` (`publishedArticles()`), so stubs never ship.
+- `creations` (in `cli.go`) is curated by hand; `github.go` refreshes the most
+  recently pushed public repos hourly (unauthenticated API, 5s timeout, never
+  blocks a render) for the Creations footer and `ssh host now`.
+- Rate limits: Railway's TCP proxy hides client IPs, so connections from a
+  private/CGNAT/loopback address (`isSharedAddr`) use a large shared budget and
+  guestbook throttling keys on the connection instead of the IP.
+- Untrusted text (SSH usernames, posts, persisted entries) goes through
+  `cleanText` — control characters stripped, length capped — before it can reach
+  anyone's terminal.
+
 ## Theming
 
 `theme` is an accent/fg/dim palette; `themes[0]` is the default. `makeStyles(r, t)`
 builds the per-session `styles` from a renderer + theme. `t` cycles palettes from
 any page (handled at the top of the `KeyMsg` case, so it works everywhere) except
-while typing in the guestbook. Runtime theme switching rebuilds `styles` from the
+while typing in the guestbook or console (`/theme <name>` works there). Runtime theme switching rebuilds `styles` from the
 stored `m.renderer`. (The Konami code is a separate easter egg — it opens the
 secret-hunt screen; it no longer gates themes.)
 
 ## Connection-aware greeting
 
-Computed once at connect in the `bubbletea` middleware and stored on the model:
-`greetWord(time.Now())` (server-local time of day), `greetingName(s)` (the SSH
-username, e.g. `ssh nova@host`), `clientHint(s, pty)` (client + `$TERM`). Shown in
-the boot sequence. Note the greeting uses the **server's** clock — SSH doesn't
-reliably expose the visitor's timezone.
+Computed once at connect in `newModel` and stored on the model:
+`greetWord(time.Now().In(greetLocation()))` (time of day in `$GREETING_TZ`,
+default Asia/Kolkata — SSH doesn't expose the visitor's zone, and the server
+runs on UTC), `greetingName(s)` (the SSH username, e.g. `ssh nova@host`),
+`clientHint(s, pty)` (client + `$TERM`). All client-supplied strings pass through
+`cleanText`. Shown in the boot sequence.
 
 ## Conventions
 
-- `main.go` is the TUI + server; `cli.go` is the non-interactive surface
-  (commands, plaintext, scp/sftp assets). Keep both `gofmt`-clean (CI enforces).
+- Keep files cohesive (see the table above) and `gofmt`-clean (CI enforces).
 - No new dependencies without reason; prefer the Charm stack already vendored.
-- Add a test in `main_test.go` for new logic. Tests render views with an Ascii
-  (plain-text) renderer and assert on substrings — no SSH needed.
+  The build is static (`CGO_ENABLED=0`): pure-Go deps only.
+- Never render client-supplied text without `cleanText`.
+- Add a test next to new logic. Tests render views with an Ascii (plain-text)
+  renderer and assert on substrings — no SSH needed. `TestDumpHome` writes real
+  ANSI screens when `HOME_DUMP=<path>` is set, for eyeballing changes.
 
 ## Build / test / run
 
@@ -151,7 +216,10 @@ go build -o portfolio .
 go run .              # listens on :23234; ssh -p 23234 localhost
 ```
 
-CI (`.github/workflows/ci.yml`) runs `gofmt -l`, `go vet`, `go test`, `go build`.
+CI (`.github/workflows/ci.yml`) runs `gofmt -l`, `go vet`, `go test -race`,
+`go build`, and a `docker build` (Railway deploys the Dockerfile, so it must
+build too). Dependabot (`.github/dependabot.yml`) proposes Go, Actions and base
+image bumps.
 
 ## Deploy
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -19,6 +20,7 @@ import (
 	"github.com/charmbracelet/wish"
 	lm "github.com/charmbracelet/wish/logging"
 	"github.com/charmbracelet/wish/scp"
+	"github.com/muesli/termenv"
 )
 
 const (
@@ -32,8 +34,11 @@ const (
 	idleTimeout = 10 * time.Minute
 	maxTimeout  = 30 * time.Minute
 
-	// connsPerMin caps new connections per source IP per minute.
-	connsPerMin = 12
+	// connsPerMin caps new connections per source IP per minute;
+	// sharedConnsPerMin is the budget for a proxy/NAT address that stands in
+	// for many visitors (see isSharedAddr).
+	connsPerMin       = 12
+	sharedConnsPerMin = 240
 )
 
 // ── Themes ────────────────────────────────────────────────────────────────────
@@ -75,36 +80,7 @@ const asciiName = `
 \__/_//_/_/ /_/___/
 `
 
-// Paste your ASCII portrait here (generated from https://ascii-art-generator.org/)
-// or use a short placeholder
-const asciiPortrait = `
-
-                         .....:...
-                    .:::.:...:::::::...
-                   ...  ..      ..:..--:..
-                 ...            ... ...:::::
-                                       ..:....
-                    ..  ..:.......       .....
-              ..  ...:::::::::::::...      ....
-             :--. ...-===-::...::::::....    ...
-            .--:::.:------:......::::::::...  ...
-            .-.:.:-===--:..:::....::::::---:
-             ::-:--==--:::.:.....:..:.....:.
-              -:.:--------::.......: ...:::.
-               .::----::::::::::.::-....::..
-                :--=-::::::::::::-:-:...::
-                :---:::::::::::::----::--.
-                --::::::::::::.....::--:.
-               .-::::::::::.......::--:.
-               .-::::::::..:.....:..::
-               :--:::.:::.........::.
-               ------:......::.:...
-      .      . :----::.    ......
-......      ....:--::::..  .....
-::. ...   .......:::::::........
-. ....    ::..::..:::::::::.....          ..
- ....    .:...:::.::::::::::::...          ....
-`
+// The portrait is rendered from a photo at runtime — see portrait.go.
 
 // ── Model ─────────────────────────────────────────────────────────────────────
 type page int
@@ -119,6 +95,7 @@ const (
 	pageSecret    // hidden message screen (easter egg)
 	pageBoot      // intro/boot sequence shown on connect
 	pageGuestbook // live presence + shared guestbook wall
+	pageConsole   // Claude Code-style command prompt
 )
 
 type article struct {
@@ -128,7 +105,8 @@ type article struct {
 
 type model struct {
 	page          page
-	navIndex      int // home nav: 0=Creations,1=Reflections,2=Contacts
+	navIndex      int // index into homeNav()
+	createIndex   int // creations list cursor
 	reflIndex     int // reflections list cursor
 	articleOpen   *article
 	width, height int
@@ -145,6 +123,7 @@ type model struct {
 	// Theming + secret hunt.
 	renderer    *lipgloss.Renderer
 	themeIndex  int
+	portrait    portraitStyle // "p" cycles photo / dither / ascii
 	foundSnake  bool
 	foundKonami bool
 
@@ -159,11 +138,42 @@ type model struct {
 	// Scrollable Markdown reader for the open article.
 	viewport viewport.Model
 
+	// Claude Code-style console (pageConsole).
+	console consoleState
+
 	styles styles
 }
 
-// homeNav lists the landing-page sections in order.
-var homeNav = []string{"Creations", "Reflections", "Contacts", "Guestbook"}
+// homeNav lists the landing-page sections in order. Reflections only appears
+// once at least one article has a real body — an "under construction" stub
+// reads as unfinished, so it stays hidden until there's something to read.
+func homeNav() []string {
+	nav := []string{"Creations"}
+	if len(publishedArticles()) > 0 {
+		nav = append(nav, "Reflections")
+	}
+	return append(nav, "Contacts", "Guestbook", "Console")
+}
+
+// publishedArticles returns the articles that have a body to read.
+func publishedArticles() []article {
+	var out []article
+	for _, a := range articles {
+		if strings.TrimSpace(a.body) != "" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func indexOf(items []string, want string) int {
+	for i, it := range items {
+		if it == want {
+			return i
+		}
+	}
+	return 0
+}
 
 // articles back the Reflections section. Set `body` to Markdown to publish a
 // full essay (it renders scrollable via glamour); without one, a stub is shown.
@@ -185,7 +195,7 @@ var articles = []article{
 const bootFrames = 26
 
 func initialModel() model {
-	return model{page: pageBoot, navIndex: 2} // default home highlight: Contacts
+	return model{page: pageBoot, navIndex: indexOf(homeNav(), "Contacts")}
 }
 
 type tickMsg struct {
@@ -263,6 +273,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		// Re-wrap an open article to the new size, keeping the reading position.
+		if m.page == pageArticle && m.articleOpen != nil {
+			off := m.viewport.YOffset
+			m = m.openArticle(*m.articleOpen)
+			m.viewport.SetYOffset(off)
+		}
 
 	case tickMsg:
 		// Drop frames from a superseded loop, and only keep animating while the
@@ -300,9 +316,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		// Global: "t" cycles color palettes from any page — except while typing
-		// in the guestbook, where it's just text.
-		if msg.String() == "t" && m.page != pageGuestbook {
+		// Global: "t" cycles color palettes from any page — except where the
+		// visitor is typing (guestbook, console), where it's just text.
+		if msg.String() == "t" && m.page != pageGuestbook && m.page != pageConsole {
 			m.themeIndex = (m.themeIndex + 1) % len(themes)
 			if m.renderer != nil {
 				m.styles = makeStyles(m.renderer, themes[m.themeIndex])
@@ -337,29 +353,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.startSnake()
 			}
 
+			nav := homeNav()
 			switch msg.String() {
+			case "p":
+				m.portrait = (m.portrait + 1) % numPortraitStyles
+			case "/", ":":
+				return m.openConsole()
 			case "left", "h", "shift+tab":
-				if m.navIndex > 0 {
-					m.navIndex--
-				} else {
-					m.navIndex = len(homeNav) - 1
-				}
+				m.navIndex = (m.navIndex - 1 + len(nav)) % len(nav)
 			case "right", "l", "tab":
-				if m.navIndex < len(homeNav)-1 {
-					m.navIndex++
-				} else {
-					m.navIndex = 0
-				}
+				m.navIndex = (m.navIndex + 1) % len(nav)
 			case "enter":
-				switch m.navIndex {
-				case 0:
+				switch nav[m.navIndex%len(nav)] {
+				case "Creations":
 					m.page = pageCreations
-				case 1:
+				case "Reflections":
 					m.page = pageReflections
-				case 2:
+				case "Contacts":
 					m.page = pageContacts
-				case 3:
+				case "Guestbook":
 					return m.goGuestbook()
+				case "Console":
+					return m.openConsole()
 				}
 			case "q", "ctrl+c":
 				return m, tea.Quit
@@ -372,11 +387,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.reflIndex--
 				}
 			case "down", "j":
-				if m.reflIndex < len(articles)-1 {
+				if m.reflIndex < len(publishedArticles())-1 {
 					m.reflIndex++
 				}
 			case "enter":
-				return m.openArticle(articles[m.reflIndex]), nil
+				if pub := publishedArticles(); m.reflIndex < len(pub) {
+					return m.openArticle(pub[m.reflIndex]), nil
+				}
 			case "esc":
 				return m.goHome()
 			case "q", "ctrl+c":
@@ -449,7 +466,26 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 
-		case pageContacts, pageCreations, pageSecret:
+		case pageCreations:
+			switch msg.String() {
+			case "up", "k":
+				if m.createIndex > 0 {
+					m.createIndex--
+				}
+			case "down", "j":
+				if m.createIndex < len(creations)-1 {
+					m.createIndex++
+				}
+			case "esc":
+				return m.goHome()
+			case "q", "ctrl+c":
+				return m, tea.Quit
+			}
+
+		case pageConsole:
+			return m.updateConsole(msg)
+
+		case pageContacts, pageSecret:
 			switch msg.String() {
 			case "esc":
 				return m.goHome()
@@ -466,7 +502,7 @@ func (m model) View() string {
 	if m.width > 0 && (m.width < 50 || m.height < 12) {
 		return m.styles.dim.Render(fmt.Sprintf(
 			"\n  Terminal too small to render this portfolio.\n"+
-				"  Please resize to at least 80x24 (current: %dx%d).\n",
+				"  Please resize to at least 50x12 (current: %dx%d).\n",
 			m.width, m.height))
 	}
 
@@ -492,6 +528,8 @@ func (m model) View() string {
 		return m.viewSecret()
 	case pageGuestbook:
 		return m.viewGuestbook()
+	case pageConsole:
+		return m.viewConsole()
 	}
 	return ""
 }
@@ -691,7 +729,7 @@ func (m model) viewHome() string {
 	bio5 := m.styles.dim.Render("Explore the directories below ↓")
 
 	nav := ""
-	for i, item := range homeNav {
+	for i, item := range homeNav() {
 		if i == m.navIndex {
 			nav += m.styles.selected.String() + m.styles.name.Render(item) + "   "
 		} else {
@@ -699,28 +737,60 @@ func (m model) viewHome() string {
 		}
 	}
 
-	cols := []string{name, bio1, bio2, bio3, bio4, bio5, "\n" + nav}
+	cols := []string{bio1, bio2, bio3, bio4, bio5, "\n" + nav}
 	if m.presence.count > 1 {
 		cols = append(cols, m.styles.dim.Render(fmt.Sprintf("● %d exploring now", m.presence.count)))
 	}
-	right := lipgloss.JoinVertical(lipgloss.Left, cols...)
-	hint := m.styles.hint.Render("\n[← → / tab · enter to open · t theme · q to quit]")
+	bio := lipgloss.JoinVertical(lipgloss.Left, cols...)
+	hint := m.styles.hint.Render("\n[← → / tab · enter to open · / console · p portrait · t theme · q quit]")
 
-	// On narrow terminals, drop the side portrait and stack the content so it
-	// doesn't overflow or wrap awkwardly.
-	if m.width > 0 && m.width < 100 {
-		return lipgloss.JoinVertical(lipgloss.Left, "\n"+right, hint)
+	// The animated name is a header of its own: it redraws every tick, and
+	// keeping the portrait off those lines means the (byte-heavy) photo is
+	// sent once instead of 10× a second.
+	if rows := m.portraitRows(lipgloss.Height(name), lipgloss.Width(bio)); rows > 0 {
+		left := renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg)))
+		gutter := lipgloss.Width(left) + 3
+		// Indent the name over the bio column so "chris / is a software
+		// engineer…" reads as one sentence.
+		header := lipgloss.NewStyle().PaddingLeft(gutter - 4).Render(name)
+		content := lipgloss.JoinHorizontal(lipgloss.Top, left, "   ", bio)
+		return lipgloss.JoinVertical(lipgloss.Left, header, content, hint)
 	}
+	// Narrow or short terminals: drop the portrait and stack the content.
+	return lipgloss.JoinVertical(lipgloss.Left, "\n"+name, bio, hint)
+}
 
-	left := m.styles.body.Render(asciiPortrait)
-	content := lipgloss.JoinHorizontal(lipgloss.Top, left, "   ", right)
-	return lipgloss.JoinVertical(lipgloss.Left, "\n"+content, hint)
+// portraitRows sizes the portrait to the space left beside the bio, or returns
+// 0 when the terminal is too small to show it well.
+func (m model) portraitRows(headerH, bioW int) int {
+	if m.width == 0 || m.height == 0 {
+		return 0
+	}
+	rows := m.height - headerH - 4 // hint + breathing room
+	if rows > 24 {
+		rows = 24
+	}
+	// Shrink to fit the width (portrait + gutter + bio).
+	for rows >= 12 {
+		if c, _ := portraitSize(rows); c+3+bioW <= m.width-2 {
+			return rows
+		}
+		rows--
+	}
+	return 0
+}
+
+func (m model) colorProfile() termenv.Profile {
+	if m.renderer == nil {
+		return termenv.Ascii
+	}
+	return m.renderer.ColorProfile()
 }
 
 func (m model) viewReflections() string {
 	out := m.styles.title.Render("Reflections") + "\n" + m.styles.dim.Render("──────────────") + "\n\n"
 	out += m.styles.dim.Render("technology") + "\n"
-	for i, a := range articles {
+	for i, a := range publishedArticles() {
 		prefix := "    "
 		title := m.styles.body.Render(a.title)
 		if i == m.reflIndex {
@@ -745,16 +815,23 @@ func (m model) viewContacts() string {
 
 func (m model) viewCreations() string {
 	out := m.styles.title.Render("Creations") + "\n" + m.styles.dim.Render("──────────────") + "\n\n"
-	maxWidth := m.width - 6
-	if maxWidth > 72 {
-		maxWidth = 72
+	maxWidth := clamp(m.width-6, 30, 72)
+	for i, c := range creations {
+		prefix, name := "    ", m.styles.body.Render(c.name)
+		if i == m.createIndex {
+			prefix, name = m.styles.selected.String(), m.styles.name.Render(c.name)
+		}
+		out += prefix + name + m.styles.dim.Render("  "+c.tech) + "\n"
 	}
-	for _, c := range creations {
-		out += m.renderLink(m.styles.name.Render(c.name), c.url) + "\n"
-		out += m.styles.body.Render(m.wrapText(c.summary, maxWidth)) + "\n\n"
+	if m.createIndex < len(creations) {
+		c := creations[m.createIndex]
+		out += "\n" + m.styles.body.Render(m.wrapText(c.summary, maxWidth)) + "\n"
+		out += m.renderLink(m.styles.dim.Render(strings.TrimPrefix(c.url, "https://")), c.url) + "\n"
 	}
-	out += m.styles.dim.Render("More on ") + m.renderLink(m.styles.body.Render("github.com/chrisdco"), "https://github.com/chrisdco") + "\n\n"
-	out += m.styles.hint.Render("[esc] back")
+	if recent := recentRepos(); len(recent) > 0 {
+		out += "\n" + m.styles.dim.Render("recently pushed: "+strings.Join(recent, " · ")) + "\n"
+	}
+	out += "\n" + m.styles.hint.Render("[↑ ↓ to browse · esc back]")
 	return "\n" + out
 }
 
@@ -1052,7 +1129,7 @@ func greetWord(t time.Time) string {
 // `ssh nova@host` → "nova"), falling back to a friendly placeholder for the
 // usual anonymous logins.
 func greetingName(s ssh.Session) string {
-	switch u := strings.TrimSpace(s.User()); strings.ToLower(u) {
+	switch u := cleanText(s.User(), maxNameLen); strings.ToLower(u) {
 	case "", "root", "guest", "anonymous", "user", "ssh", "visitor":
 		return "stranger"
 	default:
@@ -1060,10 +1137,34 @@ func greetingName(s ssh.Session) string {
 	}
 }
 
+// maxNameLen caps a visitor's display name (it lands in the shared guestbook).
+const maxNameLen = 24
+
+// cleanText makes untrusted input (SSH usernames, guestbook posts) safe to
+// render to other people's terminals: it drops control characters — which would
+// otherwise let a visitor inject escape sequences into everyone's screen — and
+// caps the length in runes.
+func cleanText(s string, max int) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(s) {
+		if n >= max {
+			break
+		}
+		if unicode.IsControl(r) || r == '­' || (r >= 0x200b && r <= 0x200f) || (r >= 0x202a && r <= 0x202e) {
+			continue
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // clientHint summarises the visitor's SSH client and terminal, e.g.
 // "OpenSSH_9.6 · xterm-256color".
 func clientHint(s ssh.Session, pty ssh.Pty) string {
-	cv := s.Context().ClientVersion()
+	// Both the client version and $TERM are client-supplied: sanitize them.
+	cv := cleanText(s.Context().ClientVersion(), 64)
 	cv = strings.TrimPrefix(cv, "SSH-2.0-")
 	cv = strings.TrimPrefix(cv, "SSH-1.99-")
 	if i := strings.IndexByte(cv, ' '); i > 0 {
@@ -1072,10 +1173,11 @@ func clientHint(s ssh.Session, pty ssh.Pty) string {
 	if cv == "" {
 		cv = "unknown client"
 	}
-	if pty.Term == "" {
+	term := cleanText(pty.Term, 32)
+	if term == "" {
 		return cv
 	}
-	return cv + " · " + pty.Term
+	return cv + " · " + term
 }
 
 // ── SSH Server ────────────────────────────────────────────────────────────────
@@ -1102,6 +1204,11 @@ func main() {
 	h := newHub(newStore())
 	// Cap connections per source IP to keep a public, no-auth server civil.
 	connLimiter := newLimiter(connsPerMin, time.Minute)
+	sharedLimiter := newLimiter(sharedConnsPerMin, time.Minute)
+	// Live "recently pushed" data for Creations / `now` (GITHUB_LIVE=0 to skip).
+	ghCtx, ghStop := context.WithCancel(context.Background())
+	defer ghStop()
+	startGitHubActivity(ghCtx)
 
 	s, err := wish.NewServer(
 		wish.WithAddress(fmt.Sprintf("%s:%s", host, p)),
@@ -1115,8 +1222,8 @@ func main() {
 			teaMiddleware(h),
 			cliMiddleware, // `ssh host <cmd>` and pipes → plaintext
 			scp.Middleware(scp.NewFSReadHandler(assetFS), nil), // `scp host:file .` downloads (read-only)
-			rateLimitMiddleware(connLimiter),                   // reject IPs that connect too often
-			lm.Middleware(),                                    // logging (outermost)
+			rateLimitMiddleware(connLimiter, sharedLimiter),    // reject IPs that connect too often
+			lm.Middleware(), // logging (outermost)
 		),
 	)
 	if err != nil {

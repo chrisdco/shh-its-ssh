@@ -14,7 +14,7 @@ visitors run `ssh <host>` and get a Bubble Tea app. Built on the Charm stack
 Goal: a distinctive, memorable portfolio that shows off terminal/SSH craft and
 does things a static web page **can't** (live presence, a shared guestbook,
 `scp`/`sftp` downloads). It complements the owner's web portfolio
-(chrisdcosta.com) rather than duplicating it.
+(chrisdco.vercel.app) rather than duplicating it.
 
 Deployed on Railway (free tier) behind a TCP proxy. Single Go binary, single
 container.
@@ -79,8 +79,12 @@ Full detail in [`AGENTS.md`](./AGENTS.md). The essentials:
 | `main.go` | TUI: model/update/view, pages, boot, themes, Snake, the Markdown article reader, and the SSH server bootstrap (`main`). |
 | `cli.go` | Non-interactive surface: CLI commands, plaintext portfolio, generated downloadable assets (vCard/resume/card) + SFTP handler. Also the **shared content** (bio, `contacts`, `fullName`). |
 | `presence.go` | `hub` (presence + guestbook), `teaMiddleware`, `newModel`. |
+| `portrait.go` | Monochrome portrait renderer (photo / dither / ascii) from `assets/portrait.png`. |
+| `console.go` | Claude Code–style console page (slash commands, completion, history). |
+| `github.go` | Hourly background fetch of recently pushed repos. |
+| `tools/portrait/prep.py` | Regenerates the portrait asset from a source photo. |
 | `store.go` | File-backed persistence (`$DATA_DIR/guestbook.json`) for entries + visit count. |
-| `ratelimit.go` | Generic sliding-window `limiter` + connection rate-limit middleware. |
+| `ratelimit.go` | Sliding-window `limiter` (self-pruning) + proxy-aware connection rate limit. |
 | `main_test.go` | Deterministic unit tests (render views to an Ascii renderer; assert on text). |
 | `Dockerfile` | Multi-stage static build, non-root runtime. |
 | `.github/workflows/ci.yml` | CI: gofmt, vet, test, build. |
