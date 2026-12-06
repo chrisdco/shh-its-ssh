@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the Alpine runtime image ships no zoneinfo
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -106,15 +108,13 @@ func (h *hub) leave(p *tea.Program) {
 // post adds a guestbook entry, throttled per source IP. It returns false when
 // the IP is posting too fast (so the caller can keep the draft and nudge them).
 func (h *hub) post(ip, name, text string) bool {
-	text = strings.TrimSpace(text)
+	text = cleanText(text, maxGuestLen)
+	name = cleanText(name, maxNameLen)
 	if text == "" {
 		return true
 	}
 	if !h.posts.allow(ip) {
 		return false
-	}
-	if len([]rune(text)) > maxGuestLen {
-		text = string([]rune(text)[:maxGuestLen])
 	}
 	h.mu.Lock()
 	h.entries = append(h.entries, guestEntry{name: name, text: text})
@@ -140,6 +140,30 @@ func presenceLine(n int) string {
 	}
 }
 
+// postKey is the guestbook throttle key: the visitor's IP, or — when the IP is
+// a proxy shared by everyone — the individual connection.
+func postKey(s ssh.Session) string {
+	ip := remoteIP(s)
+	if isSharedAddr(ip) {
+		return ip + "|" + s.RemoteAddr().String()
+	}
+	return ip
+}
+
+// greetLocation is the timezone for the time-of-day greeting. SSH doesn't
+// reveal the visitor's zone, so default to the audience's (India) rather than
+// the server's UTC clock; override with GREETING_TZ.
+func greetLocation() *time.Location {
+	name := os.Getenv("GREETING_TZ")
+	if name == "" {
+		name = "Asia/Kolkata"
+	}
+	if loc, err := time.LoadLocation(name); err == nil {
+		return loc
+	}
+	return time.Local
+}
+
 // ── Session → TUI wiring ──────────────────────────────────────────────────────
 
 // newModel builds the per-session model: terminal size, the connection-aware
@@ -148,9 +172,9 @@ func newModel(s ssh.Session, pty ssh.Pty, h *hub) model {
 	m := initialModel()
 	m.width, m.height = pty.Window.Width, pty.Window.Height
 	m.guestName = greetingName(s)
-	m.greetWord = greetWord(time.Now())
+	m.greetWord = greetWord(time.Now().In(greetLocation()))
 	m.clientHint = clientHint(s, pty)
-	m.remoteIP = remoteIP(s)
+	m.remoteIP = postKey(s)
 	m.hub = h
 
 	var profile termenv.Profile

@@ -64,7 +64,7 @@ func (s *store) load() (int, []guestEntry) {
 	}
 	entries := make([]guestEntry, len(p.Entries))
 	for i, e := range p.Entries {
-		entries[i] = guestEntry{name: e.Name, text: e.Text}
+		entries[i] = guestEntry{name: cleanText(e.Name, maxNameLen), text: cleanText(e.Text, maxGuestLen)}
 	}
 	return p.Visits, entries
 }

@@ -2,13 +2,19 @@ FROM golang:1.24-alpine AS builder
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
+# Every Go source plus the embedded portrait (go:embed fails without it).
 COPY *.go ./
-RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o portfolio .
+COPY assets ./assets
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o portfolio .
 
-FROM alpine:latest
+# Pinned so a base-image release can't change production underneath us;
+# Dependabot proposes bumps.
+FROM alpine:3.21
 # Run as a non-root user. wish generates the SSH host key at startup (or reads
-# it from $SSH_HOST_KEY), so no openssh tooling is needed in the image.
-RUN adduser -D -h /app app
+# it from $SSH_HOST_KEY), so no openssh tooling is needed in the image. Timezone
+# data is embedded in the binary (time/tzdata), and the GitHub fetch needs CA
+# certificates.
+RUN apk add --no-cache ca-certificates && adduser -D -h /app app
 WORKDIR /app
 COPY --from=builder /build/portfolio .
 RUN mkdir -p .ssh && chown -R app:app /app
