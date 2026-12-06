@@ -81,6 +81,8 @@ Full detail in [`AGENTS.md`](./AGENTS.md). The essentials:
 | `presence.go` | `hub` (presence + guestbook), `teaMiddleware`, `newModel`. |
 | `portrait.go` | Monochrome portrait renderer (photo / dither / ascii) from `assets/portrait.png`. |
 | `console.go` | Claude Code–style console page (slash commands, completion, history). |
+| `demos.go` | Playable demos of VimTex, Incline and Buds (Creations → enter, or `/demo`). |
+| `card.go` | Contact card with a scannable QR code (`ssh host card`, `/card`, `card.txt`). |
 | `github.go` | Hourly background fetch of recently pushed repos. |
 | `tools/portrait/prep.py` | Regenerates the portrait asset from a source photo. |
 | `store.go` | File-backed persistence (`$DATA_DIR/guestbook.json`) for entries + visit count. |
@@ -129,7 +131,7 @@ Go 1.24+. Direct deps (see `go.mod` for exact versions):
 - **Rate-limiter map isn't pruned** — bounded by unique IPs seen within the window (fine at portfolio scale); add periodic cleanup if traffic grows.
 - **No guestbook moderation** — only length-capped + throttled; consider a profanity/spam filter before heavy promotion.
 - **The TUI can't be reliably e2e-tested over SSH** (static low-volume screens don't flush in headless capture); covered instead by deterministic view-rendering unit tests. Keep that pattern.
-- `articles` has a single stub entry; real essays pending ([#4](https://github.com/chrisdco/shh-its-ssh/issues/4)).
+- `articles` holds build notes for VimTex, Incline and Buds; personal essays are still open ([#4](https://github.com/chrisdco/shh-its-ssh/issues/4)).
 
 ## 13. Suggested first prompt to resume development
 

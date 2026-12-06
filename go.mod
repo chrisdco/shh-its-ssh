@@ -11,6 +11,7 @@ require (
 	github.com/charmbracelet/wish v1.4.7
 	github.com/muesli/termenv v0.16.0
 	github.com/pkg/sftp v1.13.10
+	rsc.io/qr v0.2.0
 )
 
 require (
