@@ -196,7 +196,7 @@ func helpText() string {
 		"Downloads (scp or sftp):",
 		"  scp <host>:chris.vcf .    a vCard for your contacts app",
 		"  scp <host>:resume.txt .   the resume as a text file",
-		"  scp <host>:card.txt .     an ASCII business card",
+		"  scp <host>:card.txt .     the business card + QR code",
 		"  sftp <host>               browse and grab any of the above",
 		"",
 	}, "\n")
