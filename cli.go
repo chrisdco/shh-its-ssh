@@ -50,23 +50,26 @@ const (
 
 type creation struct {
 	name, tech, summary, url string
+	demo                     demoKind // playable in the terminal (see demos.go), or demoNone
 }
 
-// creations is curated by hand (flagship work first); the live "recently
-// pushed" line under it comes from the GitHub API (see github.go).
+// creations is curated by hand, in the order chrisdco.vercel.app features
+// them; the live "recently pushed" line under it comes from the GitHub API
+// (see github.go).
 var creations = []creation{
-	{"VimTex", "TypeScript · Yjs · Durable Objects", "Realtime collaborative LaTeX editor with Vim keybindings, shared rooms, live KaTeX preview, and an AI assistant.", "https://github.com/chrisdco/VimTex"},
-	{"Incline", "TypeScript · offline-first", "Strength training app with an outbox-based sync engine, progressive-overload coaching, and explainable suggestions.", "https://github.com/chrisdco/incline"},
-	{"Buds", "TypeScript · realtime", "Live maps for small groups over private realtime channels — location is never stored server-side.", "https://github.com/chrisdco/buds"},
-	{"gate", "Java · Spring Boot · Redis", "API gateway with JWT auth, Redis rate limiting, caching, idempotency keys, and graceful degradation.", "https://github.com/chrisdco/gate"},
-	{"mint", "JavaScript · CRDT", "Logoot-inspired sequence CRDT playground: two clients editing offline, converging on sync. Zero dependencies.", "https://github.com/chrisdco/mint"},
-	{"twin", "Expo · widgets · E2E", "A quieter way to feel close: ambient-presence widgets for two paired people, end-to-end encrypted.", "https://github.com/chrisdco/twin"},
-	{"scribe", "TypeScript · LiveKit · Whisper", "Real-time, language-aware referee for group voice calls, built on LiveKit and faster-whisper.", "https://github.com/chrisdco/scribe"},
-	{"circuit-digitization", "Python · CV", "Deterministic pipeline turning hand-drawn circuit schematics into SPICE netlists, with a human-verified benchmark.", "https://github.com/chrisdco/circuit-digitization"},
-	{"FortiAgent", "Python · LLM agents", "Agent that turns plain instructions into safe FortiGate firewall workflows.", "https://github.com/chrisdco/FortiAgent"},
-	{"auto", "Rust · Tauri", "Windows-first, local-first voice and automation layer: dictate anywhere, drive apps and macros by voice.", "https://github.com/chrisdco/auto"},
-	{"devsecops-inic", "Jenkins · K8s · Terraform", "DevSecOps CI/CD pipeline with Jenkins, Docker, Kubernetes, and Terraform on Azure.", "https://github.com/chrisdco/devsecops-inic"},
-	{"shh-its-ssh", "Go · Charm", "This portfolio, served over SSH — live presence, a shared guestbook, and a photo rendered in text.", repoURL},
+	{"VimTex", "Next.js · Yjs · Durable Objects", "Realtime collaborative LaTeX editor with Vim keybindings, live KaTeX preview, and an AI assistant that edits the shared document. One SQLite-backed Durable Object per room owns the document, access and expiry.", "https://github.com/chrisdco/VimTex", demoVimTex},
+	{"Incline", "React Native · SQLite · Supabase", "Offline-first strength training app. On-device SQLite is the source of truth; an outbox syncs to Postgres under row-level security, and a local coach suggests the next weight and reps with a reason for each.", "https://github.com/chrisdco/incline", demoIncline},
+	{"Buds", "React Native · Supabase · MapLibre", "Live maps for small groups: share a room code and watch everyone move. Location updates fan out peer-to-peer and never touch the database.", "https://github.com/chrisdco/buds", demoBuds},
+	{"shh-its-ssh", "Go · Wish · Bubble Tea", "This portfolio, served over SSH — live presence, a shared guestbook, playable demos, and a photo rendered in text.", repoURL, demoNone},
+	{"Smart Structuring", "Next.js · FastAPI · Gemini", "Team project turning unstructured documents and images into clean, structured data feeding Informatica IDMC pipelines.", "https://smart-structuring.vercel.app/", demoNone},
+	{"gate", "Java · Spring Boot · Redis", "API gateway with JWT auth, Redis rate limiting, caching, idempotency keys, and graceful degradation.", "https://github.com/chrisdco/gate", demoNone},
+	{"mint", "JavaScript · CRDT", "Logoot-inspired sequence CRDT playground: two clients editing offline, converging on sync. Zero dependencies.", "https://github.com/chrisdco/mint", demoNone},
+	{"twin", "Expo · widgets · E2E", "A quieter way to feel close: ambient-presence widgets for two paired people, end-to-end encrypted.", "https://github.com/chrisdco/twin", demoNone},
+	{"scribe", "TypeScript · LiveKit · Whisper", "Real-time, language-aware referee for group voice calls, built on LiveKit and faster-whisper.", "https://github.com/chrisdco/scribe", demoNone},
+	{"circuit-digitization", "Python · CV", "Deterministic pipeline turning hand-drawn circuit schematics into SPICE netlists, with a human-verified benchmark.", "https://github.com/chrisdco/circuit-digitization", demoNone},
+	{"FortiAgent", "Python · LLM agents", "Agent that turns plain instructions into safe FortiGate firewall workflows.", "https://github.com/chrisdco/FortiAgent", demoNone},
+	{"auto", "Rust · Tauri", "Windows-first, local-first voice and automation layer: dictate anywhere, drive apps and macros by voice.", "https://github.com/chrisdco/auto", demoNone},
+	{"devsecops-inic", "Jenkins · K8s · Terraform", "DevSecOps CI/CD pipeline with Jenkins, Docker, Kubernetes, and Terraform on Azure.", "https://github.com/chrisdco/devsecops-inic", demoNone},
 }
 
 // ── Downloadable assets (served read-only over scp) ───────────────────────────
@@ -135,7 +138,7 @@ func buildAssetFS() fs.FS {
 	return fstest.MapFS{
 		"chris.vcf":  &fstest.MapFile{Data: []byte(vCard()), Mode: 0o644},
 		"resume.txt": &fstest.MapFile{Data: []byte(resumeText()), Mode: 0o644},
-		"card.txt":   &fstest.MapFile{Data: []byte(cardText()), Mode: 0o644},
+		"card.txt":   &fstest.MapFile{Data: []byte(cardWithQR()), Mode: 0o644},
 	}
 }
 
@@ -186,6 +189,7 @@ func helpText() string {
 		"  ssh <host> resume     print a plaintext resume",
 		"  ssh <host> projects   list selected projects",
 		"  ssh <host> now        what I've been pushing lately (live from GitHub)",
+		"  ssh <host> card       business card with a QR code (scan to save the contact)",
 		"  ssh <host> repo       link to this project's source",
 		"  ssh <host> help       show this help",
 		"",
@@ -214,6 +218,8 @@ func runCommand(args []string) (string, int) {
 		return linksText(), 0
 	case "resume", "cv":
 		return resumeText(), 0
+	case "card", "qr":
+		return cardWithQR(), 0
 	case "repo", "source", "code":
 		return repoURL + "\n", 0
 	case "projects", "creations", "work":

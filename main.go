@@ -96,6 +96,7 @@ const (
 	pageBoot      // intro/boot sequence shown on connect
 	pageGuestbook // live presence + shared guestbook wall
 	pageConsole   // Claude Code-style command prompt
+	pageDemo      // a playable project demo (demos.go)
 )
 
 type article struct {
@@ -141,6 +142,12 @@ type model struct {
 	// Claude Code-style console (pageConsole).
 	console consoleState
 
+	// Playable project demos (pageDemo); only the active one is non-nil.
+	demo demoKind
+	vim  *vimDemo
+	lift *liftDemo
+	buds *budsDemo
+
 	styles styles
 }
 
@@ -177,17 +184,114 @@ func indexOf(items []string, want string) int {
 
 // articles back the Reflections section. Set `body` to Markdown to publish a
 // full essay (it renders scrollable via glamour); without one, a stub is shown.
+// The build notes below are drawn from each project's README; each project
+// also has a playable demo under Creations.
 var articles = []article{
 	{
-		title:   "Reimagining Human Labor in the Age of AI",
-		summary: "The true crisis AI reveals isn't job loss but the absence of meaning...",
-		// link: "https://example.com/article1",
-		// body: "# Reimagining Human Labor…\n\nYour Markdown here.",
+		title:   "Build notes: VimTex",
+		summary: "A shared math scratchpad: Vim keys, live LaTeX, one buffer for the whole room.",
+		link:    "https://github.com/chrisdco/VimTex",
+		body: `# Build notes: VimTex
+
+**Vim keybindings. Live LaTeX. Shared buffer. Zero setup.**
+
+Open a room, type TeX the way you'd type in Vim, and watch it render as you go.
+Share the link and everyone edits the same buffer in realtime. No accounts.
+
+## How it's put together
+
+- **Editor:** CodeMirror 6 with Replit's Vim mode, so motions and modes behave like Vim.
+- **Math:** KaTeX renders a split preview or inline widgets. Bare commands work without dollar signs.
+- **Collaboration:** a Yjs document over WebSockets gives a shared doc, live carets and a peer count. On Cloudflare each room is a Durable Object.
+- **@vimothy:** mention it in room chat to rewrite an equation. Only the sender calls the model; the whole room sees the edit land in the doc.
+
+## Rooms are deliberately short-lived
+
+- Empty rooms on the Node server are garbage-collected after 30 idle minutes. On the public Cloudflare beta, rooms live 30 days.
+- Sharing upgrades a room to capability links: an edit link or a view-only link. Stripping a view capability never grants edit.
+- An optional PIN and an absolute TTL live under room settings.
+- Checkpoints let anyone restore an earlier version for the whole room.
+
+## Try it here
+
+Creations → VimTex → enter. It's a tiny modal editor with a Unicode stand-in
+for the KaTeX preview, and a simulated collaborator typing into the same buffer.
+Edit around her caret: both edits survive.
+`,
 	},
-	// {
-	//     title:   "AI as a Creative Springboard",
-	//     summary: "Enhancing, Not Replacing, Human Ingenuity...",
-	// },
+	{
+		title:   "Build notes: Incline",
+		summary: "An offline-first strength coach that tells you the next weight and why.",
+		link:    "https://github.com/chrisdco/incline",
+		body: `# Build notes: Incline
+
+> The offline coach that tells you the next weight/reps, shows *why*, and knows when to hold. Not another social logger.
+
+Incline is a React Native + Expo app for logging strength training. It's
+pre-alpha and built by one developer. The core loop (onboard, log, finish,
+progress) works locally.
+
+## Local first
+
+- **SQLite on the device is the source of truth.** Every write goes through one mutate path; reads go through TanStack Query.
+- **An outbox syncs to Supabase** (Postgres with row-level security, authorised by a Clerk JWT) when the network is there. A badge shows uploads still pending.
+- Coaching suggestions are **recomputed from SQLite, never synced**: they're a function of your history, not data of their own.
+
+Sync is implemented, but it hasn't yet been proven across multiple devices.
+The README says so, and so does this note.
+
+## Coaching as plain rules
+
+The coach is pure TypeScript with no model keys in the app:
+
+- **Plate-aware double progression:** work up a rep range at one weight, then add the smallest plates you actually own.
+- **Reason codes:** every suggestion says why ("all sets at the top of the range", "missed reps", and so on).
+- **Fatigue cues and deloads,** optional RPE, and a daily readiness check-in.
+
+## Try it here
+
+Creations → Incline → enter. Log three sets, read the "next time" call and its
+reason, then press o to go offline and watch sets wait in the outbox.
+`,
+	},
+	{
+		title:   "Build notes: Buds",
+		summary: "Live maps for small groups, where locations are never written to the database.",
+		link:    "https://github.com/chrisdco/buds",
+		body: `# Build notes: Buds
+
+Create a room, share the six-character code, and see your buds move on a shared
+map in real time. Converge on a destination, follow a leader, or keep a convoy
+in formation. It's built for about 2–10 people per room.
+
+## The privacy boundary is the architecture
+
+**Location ticks are never written to the database.** They fan out client to
+client over a private Supabase Realtime channel for each room. Postgres holds
+only:
+
+- rooms and membership,
+- destinations,
+- a low-frequency "last seen" snapshot, so late joiners aren't staring at an empty map.
+
+## An entirely free stack
+
+| Piece | Tech |
+| --- | --- |
+| App | Expo / React Native dev builds |
+| Map | MapLibre + OpenFreeMap tiles (no API key) |
+| Realtime, DB, auth | Supabase free tier: Broadcast/Presence, Postgres, anonymous auth |
+| Routing | OpenRouteService, then OSRM, then a straight line |
+
+Free Supabase projects pause after seven idle days, so a GitHub Action pings
+the project twice a week.
+
+## Try it here
+
+Creations → Buds → enter. Walk to the ★ with two friends. The relayed-updates
+counter climbs; the rows-in-Postgres counter doesn't move.
+`,
+	},
 }
 
 // bootFrames is how long (in 100ms ticks) the intro sequence plays before it
@@ -311,6 +415,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, snakeTick(m.tickEpoch)
 
+	case demoTickMsg:
+		return m.stepDemo(msg)
+
 	case hubMsg:
 		m.presence = hubState(msg)
 		return m, nil
@@ -318,7 +425,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		// Global: "t" cycles color palettes from any page — except where the
 		// visitor is typing (guestbook, console), where it's just text.
-		if msg.String() == "t" && m.page != pageGuestbook && m.page != pageConsole {
+		if msg.String() == "t" && m.page != pageGuestbook && m.page != pageConsole && m.page != pageDemo {
 			m.themeIndex = (m.themeIndex + 1) % len(themes)
 			if m.renderer != nil {
 				m.styles = makeStyles(m.renderer, themes[m.themeIndex])
@@ -476,6 +583,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.createIndex < len(creations)-1 {
 					m.createIndex++
 				}
+			case "enter", "d":
+				return m.startDemo(creations[m.createIndex].demo)
 			case "esc":
 				return m.goHome()
 			case "q", "ctrl+c":
@@ -484,6 +593,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case pageConsole:
 			return m.updateConsole(msg)
+
+		case pageDemo:
+			return m.updateDemo(msg)
 
 		case pageContacts, pageSecret:
 			switch msg.String() {
@@ -530,6 +642,8 @@ func (m model) View() string {
 		return m.viewGuestbook()
 	case pageConsole:
 		return m.viewConsole()
+	case pageDemo:
+		return m.viewDemo()
 	}
 	return ""
 }
@@ -821,7 +935,11 @@ func (m model) viewCreations() string {
 		if i == m.createIndex {
 			prefix, name = m.styles.selected.String(), m.styles.name.Render(c.name)
 		}
-		out += prefix + name + m.styles.dim.Render("  "+c.tech) + "\n"
+		tag := ""
+		if c.demo != demoNone {
+			tag = m.styles.name.Render("  ▶ play")
+		}
+		out += prefix + name + m.styles.dim.Render("  "+c.tech) + tag + "\n"
 	}
 	if m.createIndex < len(creations) {
 		c := creations[m.createIndex]
@@ -831,7 +949,11 @@ func (m model) viewCreations() string {
 	if recent := recentRepos(); len(recent) > 0 {
 		out += "\n" + m.styles.dim.Render("recently pushed: "+strings.Join(recent, " · ")) + "\n"
 	}
-	out += "\n" + m.styles.hint.Render("[↑ ↓ to browse · esc back]")
+	hint := "[↑ ↓ to browse · esc back]"
+	if m.createIndex < len(creations) && creations[m.createIndex].demo != demoNone {
+		hint = "[↑ ↓ to browse · enter to play the demo · esc back]"
+	}
+	out += "\n" + m.styles.hint.Render(hint)
 	return "\n" + out
 }
 

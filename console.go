@@ -59,6 +59,17 @@ func init() {
 			}
 			return m, c.name + "  ·  " + c.tech + "\n\n" + c.summary + "\n\n" + c.url, nil
 		}},
+		{"/demo", "<name>", "play a project demo (" + demoNames() + ")", func(m model, arg string) (model, string, tea.Cmd) {
+			k := demoByName(arg)
+			if k == demoNone {
+				return m, "Demos: " + demoNames() + ". Try /demo " + strings.ToLower(strings.Split(demoNames(), ", ")[0]) + ".", nil
+			}
+			m, cmd := m.startDemo(k)
+			return m, "", cmd
+		}},
+		{"/card", "", "contact card with a QR code", func(m model, _ string) (model, string, tea.Cmd) {
+			return m, strings.TrimRight(cardWithQR(), "\n"), nil
+		}},
 		{"/now", "", "recently pushed on GitHub", func(m model, _ string) (model, string, tea.Cmd) {
 			return m, strings.TrimRight(nowText(), "\n"), nil
 		}},

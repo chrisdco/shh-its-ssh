@@ -19,12 +19,14 @@ One `main` package, split by concern:
 | `presence.go` | Live hub (presence, guestbook), `teaMiddleware`, per-session `newModel` |
 | `portrait.go` | Monochrome portrait renderer (`assets/portrait.png`) |
 | `console.go` | Claude Code–style console page |
+| `demos.go` | Playable project demos (VimTex, Incline, Buds) |
+| `card.go` | Contact card + QR code (MECARD) |
 | `github.go` | Hourly "recently pushed" fetch |
 | `ratelimit.go` / `store.go` | Abuse limits / guestbook persistence |
 | `tools/portrait/prep.py` | Regenerates the portrait asset (dev-only, not built) |
 
 Tests sit next to what they cover (`main_test.go`, `portrait_test.go`,
-`console_test.go`).
+`console_test.go`, `demos_test.go`).
 
 ## Runtime shape
 
@@ -104,7 +106,7 @@ Standard Elm architecture: `Init` / `Update(msg) -> (model, cmd)` / `View() -> s
 
 `page` is an enum that selects which `view*()` renders and how keys are handled in
 `Update`. Pages: `pageBoot` (intro), `pageHome` (landing), `pageReflections`,
-`pageArticle`, `pageContacts`, `pageCreations`, `pageGuestbook`, `pageConsole`, plus the hidden `pageSnake` and
+`pageArticle`, `pageContacts`, `pageCreations`, `pageGuestbook`, `pageConsole`, `pageDemo`, plus the hidden `pageSnake` and
 `pageSecret`.
 
 ### Animation: the tick + epoch pattern
@@ -165,6 +167,22 @@ highlighted one), ↑/↓ command history, and a status line. Commands live in
 text that names a project shows that project; anything else gets a friendly
 "not a chatbot" reply. Global `t` is suppressed here (and in the guestbook)
 because the visitor is typing.
+
+## Demos (`demos.go`)
+
+`creation.demo` (a `demoKind`) marks a project as playable; Creations shows
+"▶ play" and enter/`d` calls `startDemo`, as does `/demo <name>` in the console.
+Each demo is a small state struct on the model (`vim`, `lift`, `buds`; only the
+active one is non-nil). VimTex and Buds animate with `demoTick`/`demoTickMsg`,
+gated by `tickEpoch` like every other loop; Incline is turn-based. Esc returns
+to Creations. Global `t` is suppressed on `pageDemo` (the Vim demo takes text).
+Keep demos honest: they simulate the idea each project's README describes.
+
+## Card (`card.go`)
+
+`cardWithQR` = `cardText` + a half-block QR of a MECARD (`rsc.io/qr`, pure Go).
+Light modules are drawn filled so it scans on dark terminals. Served by
+`ssh host card`, `/card`, and `card.txt` over scp/sftp.
 
 ## Content plumbing
 

@@ -19,12 +19,14 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 
 - A short animated boot sequence and a connection-aware greeting (it knows your SSH username, client, and the time of day).
 - A live **guestbook** wall with real-time presence — see who else is connected right now and leave a mark everyone sees instantly.
-- **Reflections** render as scrollable, styled Markdown (via [glamour](https://github.com/charmbracelet/glamour)).
+- **Reflections** render as scrollable, styled Markdown (via [glamour](https://github.com/charmbracelet/glamour)): build notes for the featured projects.
 - Animated ASCII name with a twinkling starfield on the landing page.
 - A black-and-white portrait rendered live from a photo in the terminal's text color, sized to your window — shaded blocks, braille dither, or ASCII (press `p`).
 - A **Claude Code–style console** (press `/` on the home page): a prompt with slash-command completion, history, and a transcript — `/projects`, `/project vimtex`, `/now`, `/theme amber`, `/help`.
 - **Creations** browser with a live "recently pushed" line pulled from the GitHub API.
-- Keyboard-driven navigation between **Creations**, **Contacts**, the **Guestbook** and the **Console** (**Reflections** appears once an essay is published).
+- **Playable demos** of the featured projects (enter on a project marked ▶ play, or `/demo <name>`): a Vim-style LaTeX editor with a simulated co-editor (VimTex), a double-progression coach with an offline outbox (Incline), and a meet-up map where locations are relayed, never stored (Buds).
+- A **contact card with a QR code** (`ssh <host> card`, or `/card` in the console). Scanning it with a phone camera offers to save the contact.
+- Keyboard-driven navigation between **Creations**, **Reflections**, **Contacts**, the **Guestbook** and the **Console**.
 - Switchable color themes (teal, amber, synthwave, mono) — press `t` anytime.
 - Clickable links (OSC&nbsp;8 hyperlinks) in supporting terminals.
 - Per-session color-profile detection (truecolor / 256 / ANSI / mono).
@@ -63,7 +65,7 @@ And you can download a few generated files over `scp`/`sftp`:
 ```sh
 scp <host>:chris.vcf .     # a vCard for your contacts app
 scp <host>:resume.txt .    # the resume as a text file
-scp <host>:card.txt .      # an ASCII business card
+scp <host>:card.txt .      # an ASCII business card + QR code
 sftp <host>                # browse and grab any of them
 ```
 
