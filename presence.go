@@ -44,6 +44,7 @@ type hub struct {
 	visits   int
 	posts    *limiter
 	store    *store
+	blocked  []string // $BLOCKED_WORDS, lowercased
 }
 
 func newHub(st *store) *hub {
@@ -54,6 +55,7 @@ func newHub(st *store) *hub {
 		visits:   visits,
 		posts:    newLimiter(postsPerMin, time.Minute),
 		store:    st,
+		blocked:  blockedWords(),
 	}
 }
 
@@ -105,16 +107,20 @@ func (h *hub) leave(p *tea.Program) {
 	h.broadcast()
 }
 
-// post adds a guestbook entry, throttled per source IP. It returns false when
-// the IP is posting too fast (so the caller can keep the draft and nudge them).
-func (h *hub) post(ip, name, text string) bool {
+// post adds a guestbook entry, throttled per source key and filtered for spam
+// (see admin.go). It returns "" on success, or a note for the poster explaining
+// why it was held back (the caller keeps the draft).
+func (h *hub) post(ip, name, text string) string {
 	text = cleanText(text, maxGuestLen)
 	name = cleanText(name, maxNameLen)
 	if text == "" {
-		return true
+		return ""
+	}
+	if reason := spamReason(text, h.blocked); reason != "" {
+		return reason
 	}
 	if !h.posts.allow(ip) {
-		return false
+		return "easy there — too many posts, try again shortly"
 	}
 	h.mu.Lock()
 	h.entries = append(h.entries, guestEntry{name: name, text: text})
@@ -126,7 +132,7 @@ func (h *hub) post(ip, name, text string) bool {
 	h.mu.Unlock()
 	h.store.save(visits, entries)
 	h.broadcast()
-	return true
+	return ""
 }
 
 func presenceLine(n int) string {
