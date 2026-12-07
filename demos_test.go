@@ -218,3 +218,18 @@ func TestReflectionsPublished(t *testing.T) {
 		t.Fatal("build notes should publish Reflections")
 	}
 }
+
+func TestVimDemoLongLinesScrollInsteadOfWrapping(t *testing.T) {
+	m := openDemo(t, "VimTex")
+	m = typeInto(m, "A"+strings.Repeat("x", 120))
+	v := m.View()
+	if lipgloss.Width(v) > m.width {
+		t.Fatal("a long line must not widen the demo")
+	}
+	if !strings.Contains(v, "…") {
+		t.Fatal("the preview should truncate a long line")
+	}
+	if got, want := lipgloss.Height(v), lipgloss.Height(openDemo(t, "VimTex").View()); got != want {
+		t.Fatalf("a long line must not wrap: height %d, want %d", got, want)
+	}
+}

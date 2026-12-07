@@ -364,6 +364,7 @@ var (
 	reSubB  = regexp.MustCompile(`_\{([^{}]*)\}`)
 	reSup   = regexp.MustCompile(`\^(\w)`)
 	reSub   = regexp.MustCompile(`_(\w)`)
+	reParen = regexp.MustCompile(`\(([^()\s]{1,3})\)`)
 	symbols = strings.NewReplacer(
 		`\alpha`, "α", `\beta`, "β", `\gamma`, "γ", `\delta`, "δ", `\theta`, "θ",
 		`\lambda`, "λ", `\mu`, "μ", `\pi`, "π", `\sigma`, "σ", `\phi`, "φ", `\omega`, "ω",
@@ -390,7 +391,7 @@ func latexPreview(s string) string {
 	s = reSup.ReplaceAllStringFunc(s, func(x string) string { return supMap.Replace(x[1:]) })
 	s = reSub.ReplaceAllStringFunc(s, func(x string) string { return subMap.Replace(x[1:]) })
 	// Drop the parentheses around single tokens: (1)/(3) → 1/3.
-	s = regexp.MustCompile(`\(([^()\s]{1,3})\)`).ReplaceAllString(s, "$1")
+	s = reParen.ReplaceAllString(s, "$1")
 	return s
 }
 
@@ -401,11 +402,19 @@ func (m model) viewVimDemo() string {
 	ghost := m.newStyle().Foreground(t.accent).Underline(true)
 
 	paneW := clamp((m.width-10)/2, 24, 52)
+	inner := paneW - 2 // inside the padding
 	var src, prev []string
 	for r, line := range v.buf {
 		var b strings.Builder
 		b.WriteString(m.styles.dim.Render(fmt.Sprintf("%2d ", r+1)))
-		for c := 0; c <= len(line); c++ {
+		// Scroll long lines sideways (as Vim does with nowrap) so source and
+		// preview rows stay aligned; the cursor line follows the caret.
+		textW := inner - 3
+		start := 0
+		if r == v.row && v.col >= textW {
+			start = v.col - textW + 1
+		}
+		for c := start; c <= len(line) && c < start+textW; c++ {
 			ch := " "
 			if c < len(line) {
 				ch = string(line[c])
@@ -423,8 +432,8 @@ func (m model) viewVimDemo() string {
 		}
 		src = append(src, b.String())
 		p := latexPreview(string(line))
-		if lipgloss.Width(p) > paneW {
-			p = string([]rune(p)[:paneW])
+		if rs := []rune(p); len(rs) > inner {
+			p = string(rs[:inner-1]) + "…"
 		}
 		prev = append(prev, m.styles.body.Render(p))
 	}
