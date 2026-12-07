@@ -363,9 +363,11 @@ func (m model) postGuestbook() model {
 		m.gbNote = "one sec — you're posting fast"
 		return m
 	}
-	if m.hub != nil && !m.hub.post(m.remoteIP, m.guestName, m.input) {
-		m.gbNote = "easy there — too many posts, try again shortly"
-		return m
+	if m.hub != nil {
+		if note := m.hub.post(m.remoteIP, m.guestName, m.input); note != "" {
+			m.gbNote = note // the draft stays, so it can be fixed and resent
+			return m
+		}
 	}
 	m.lastPost = time.Now()
 	m.input = ""
@@ -1332,22 +1334,33 @@ func main() {
 	defer ghStop()
 	startGitHubActivity(ghCtx)
 
-	s, err := wish.NewServer(
+	// Guestbook moderation over SSH for the holder of $ADMIN_PUBKEY (admin.go).
+	admin := adminKeyFromEnv()
+
+	opts := []ssh.Option{
 		wish.WithAddress(fmt.Sprintf("%s:%s", host, p)),
 		wish.WithHostKeyPath(".ssh/term_info_ed25519"),
 		wish.WithIdleTimeout(idleTimeout),
 		wish.WithMaxTimeout(maxTimeout),
 		withSFTP(assetFS), // read-only SFTP so modern `scp`/`sftp` work
+	}
+	if admin != nil {
+		// Still open to everyone, but now the server learns which key a client used.
+		opts = append(opts, withOpenAuth()...)
+	}
+	opts = append(opts,
 		wish.WithMiddleware(
 			// Innermost: the interactive TUI (PTY + no command). teaMiddleware
 			// builds the per-session model and registers it with the hub.
 			teaMiddleware(h),
-			cliMiddleware, // `ssh host <cmd>` and pipes → plaintext
+			cliMiddleware,             // `ssh host <cmd>` and pipes → plaintext
+			adminMiddleware(h, admin), // `ssh host admin …`, admin key only
 			scp.Middleware(scp.NewFSReadHandler(assetFS), nil), // `scp host:file .` downloads (read-only)
 			rateLimitMiddleware(connLimiter, sharedLimiter),    // reject IPs that connect too often
 			lm.Middleware(), // logging (outermost)
 		),
 	)
+	s, err := wish.NewServer(opts...)
 	if err != nil {
 		fmt.Println("could not create server:", err)
 		os.Exit(1)

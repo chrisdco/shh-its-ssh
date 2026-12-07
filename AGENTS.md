@@ -21,12 +21,13 @@ One `main` package, split by concern:
 | `console.go` | Claude Code–style console page |
 | `demos.go` | Playable project demos (VimTex, Incline, Buds) |
 | `card.go` | Contact card + QR code (MECARD) |
+| `admin.go` | Guestbook moderation (admin key) + spam filter |
 | `github.go` | Hourly "recently pushed" fetch |
 | `ratelimit.go` / `store.go` | Abuse limits / guestbook persistence |
 | `tools/portrait/prep.py` | Regenerates the portrait asset (dev-only, not built) |
 
 Tests sit next to what they cover (`main_test.go`, `portrait_test.go`,
-`console_test.go`, `demos_test.go`).
+`console_test.go`, `demos_test.go`, `admin_test.go`).
 
 ## Runtime shape
 
@@ -36,10 +37,12 @@ stack, outermost first):
 1. `logging` — logs each connection.
 2. `scp` — if the command is an scp transfer, serve it read-only from the
    in-memory asset FS; otherwise fall through.
-3. `cliMiddleware` (`cli.go`) — if there's a command (`ssh host whoami`), run it
+3. `adminMiddleware` (`admin.go`) — `ssh host admin …` from the `$ADMIN_PUBKEY`
+   key only; anyone else falls through (and gets "unknown command").
+4. `cliMiddleware` (`cli.go`) — if there's a command (`ssh host whoami`), run it
    and exit; if there's no PTY (a pipe), print the plaintext portfolio and exit;
    otherwise fall through.
-4. `teaMiddleware` (`presence.go`) — the interactive TUI, reached only by a PTY
+5. `teaMiddleware` (`presence.go`) — the interactive TUI, reached only by a PTY
    session with no command. It builds the per-session model, runs the Bubble Tea
    program (mirroring wish's bubbletea middleware: window-size plumbing + graceful
    quit), and registers the program with the hub for the connection's lifetime.
@@ -184,6 +187,17 @@ Keep demos honest: they simulate the idea each project's README describes.
 Light modules are drawn filled so it scans on dark terminals. Served by
 `ssh host card`, `/card`, and `card.txt` over scp/sftp.
 
+## Moderation (`admin.go`)
+
+`hub.post` returns "" or a note for the poster: posts with links (`reLink`) or
+`$BLOCKED_WORDS` are refused before the rate limit, and the draft is kept.
+With `$ADMIN_PUBKEY` set, `withOpenAuth` adds public-key auth that accepts
+**any** key plus prompt-less keyboard-interactive, so the server stays open to
+everyone but learns which key a client used; `isAdmin` compares it to the admin
+key. `admin list / rm / rm-name` edit the wall through `hub.removeWhere`, which
+persists and broadcasts like `post`. `TestAdminOverRealSSH` exercises the real
+auth + middleware stack on a loopback port.
+
 ## Content plumbing
 
 - `homeNav()` is computed: **Reflections** only appears once an `article` has a
@@ -242,4 +256,8 @@ image bumps.
 ## Deploy
 
 Container (`Dockerfile`) → any host that exposes a raw TCP port (Railway today).
-See `README.md`. Set `SSH_HOST_KEY` in the host's secrets for a stable identity.
+See `README.md` (*Railway*) for the live setup: source repo
+`chrisdco/shh-its-ssh`@`main` (re-link it if the repo moves — a stale link
+silently stopped deploys for months), a volume at `/data` with
+`DATA_DIR=/data` and `RAILWAY_RUN_UID=0`, plus `SSH_HOST_KEY` and optional
+`ADMIN_PUBKEY` secrets.
