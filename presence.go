@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"time"
 	_ "time/tzdata" // the Alpine runtime image ships no zoneinfo
@@ -13,7 +12,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/ssh"
 	"github.com/charmbracelet/wish"
-	"github.com/muesli/termenv"
 )
 
 const (
@@ -183,19 +181,8 @@ func newModel(s ssh.Session, pty ssh.Pty, h *hub) model {
 	m.remoteIP = postKey(s)
 	m.hub = h
 
-	var profile termenv.Profile
-	switch {
-	case strings.Contains(pty.Term, "truecolor") || strings.Contains(pty.Term, "24bit"):
-		profile = termenv.TrueColor
-	case strings.Contains(pty.Term, "256color"):
-		profile = termenv.ANSI256
-	case strings.Contains(pty.Term, "color") || strings.Contains(pty.Term, "ansi"):
-		profile = termenv.ANSI
-	default:
-		profile = termenv.Ascii
-	}
 	r := lipgloss.NewRenderer(s)
-	r.SetColorProfile(profile)
+	r.SetColorProfile(profileFor(pty.Term))
 	m.renderer = r
 	m.styles = makeStyles(r, themes[m.themeIndex])
 	return m

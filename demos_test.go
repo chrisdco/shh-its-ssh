@@ -48,7 +48,7 @@ func TestFeaturedProjectsHaveDemos(t *testing.T) {
 	if press(m, tea.KeyEnter).page != pageCreations {
 		t.Fatal("enter on a project without a demo should stay put")
 	}
-	if !strings.Contains(m.viewCreations(), "▶ play") {
+	if !strings.Contains(m.viewCreations(), "▸ play") {
 		t.Fatal("creations should mark playable projects")
 	}
 }
@@ -97,10 +97,10 @@ func TestVimDemoTypingIsNotGlobalKeys(t *testing.T) {
 
 func TestLatexPreview(t *testing.T) {
 	cases := map[string]string{
-		`e^{i\pi} + 1 = 0`:    "eⁱᐢ + 1 = 0",
+		`e^{i\pi} + 1 = 0`:    "e^(iπ) + 1 = 0",
 		`\frac{1}{3}`:         "1/3",
 		`\sqrt{a^2 + b^2}`:    "√(a² + b²)",
-		`\sum_{n=1}^{\infty}`: "Σₙ₌₁∞",
+		`\sum_{n=1}^{\infty}`: "Σₙ₌₁^∞",
 	}
 	for in, want := range cases {
 		if got := latexPreview(in); got != want {
@@ -153,7 +153,7 @@ func TestLiftDemoDeloadsAfterRepeatedMisses(t *testing.T) {
 	}
 }
 
-func TestBudsDemoConvergesWithoutWrites(t *testing.T) {
+func TestBudsDemoConverges(t *testing.T) {
 	m := openDemo(t, "Buds")
 	m = tickDemo(m, 400)
 	for _, f := range m.buds.friends {
@@ -168,7 +168,7 @@ func TestBudsDemoConvergesWithoutWrites(t *testing.T) {
 		m = press(m, tea.KeyUp)
 	}
 	v := m.View()
-	if !m.buds.everyoneHere() || !strings.Contains(v, "Everyone's here") || !strings.Contains(v, "rows in Postgres") {
+	if !m.buds.everyoneHere() || !strings.Contains(v, "Everyone's here") || !strings.Contains(v, "steps in Postgres") || !strings.Contains(v, "last spots in Postgres") {
 		t.Fatalf("everyone should arrive:\n%s", v)
 	}
 	if m.buds.relayed == 0 {

@@ -133,7 +133,7 @@ func TestSnakeTriggerAndMechanics(t *testing.T) {
 }
 
 func TestGreetWord(t *testing.T) {
-	cases := map[int]string{2: "midnight", 8: "morning", 14: "afternoon", 19: "evening", 23: "night"}
+	cases := map[int]string{2: "midnight", 8: "morning", 14: "afternoon", 19: "evening", 23: "evening"}
 	for h, want := range cases {
 		g := greetWord(time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC))
 		if !strings.Contains(strings.ToLower(g), want) {
@@ -268,7 +268,7 @@ func TestArticleReader(t *testing.T) {
 	if got := articleMarkdown(article{title: "X", body: "# Real Body"}); got != "# Real Body" {
 		t.Errorf("explicit body should win, got %q", got)
 	}
-	out := renderMarkdown("# Hello\n\nworld", 80)
+	out := renderMarkdown("# Hello\n\nworld", 80, themes[0], termenv.Ascii)
 	if !strings.Contains(out, "Hello") || !strings.Contains(out, "world") {
 		t.Errorf("rendered markdown lost its text:\n%s", out)
 	}

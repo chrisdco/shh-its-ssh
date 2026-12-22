@@ -4,12 +4,11 @@ A personal portfolio you visit over **SSH**. No website, no browser — just a
 terminal UI that streams to anyone who connects.
 
 ```
-ssh <your-host>
+ssh -p 16664 shortline.proxy.rlwy.net
 ```
 
-> Replace `<your-host>` with your deployed address (e.g. your Railway-generated
-> domain). If your platform exposes the service on a non-standard port, add
-> `-p <port>`.
+> That is the live one. In the examples below, `<host>` stands for that address;
+> add `-p 16664` to `ssh`, or `-P 16664` to `scp` and `sftp`.
 
 Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet/wish)
 (SSH server), [`bubbletea`](https://github.com/charmbracelet/bubbletea) (TUI), and
@@ -20,17 +19,17 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 - A short animated boot sequence and a connection-aware greeting (it knows your SSH username, client, and the time of day).
 - A live **guestbook** wall with real-time presence — see who else is connected right now and leave a mark everyone sees instantly.
 - **Reflections** render as scrollable, styled Markdown (via [glamour](https://github.com/charmbracelet/glamour)): build notes for the featured projects.
-- Animated ASCII name with a twinkling starfield on the landing page.
-- A black-and-white portrait rendered live from a photo in the terminal's text color, sized to your window — shaded blocks, braille dither, or ASCII (press `p`).
+- ASCII name under a quiet starfield on the landing page, and a crescent moon in wide windows when the portrait is off.
+- A portrait drawn from a photo in the terminal's text color: stars, ASCII or dots (the switcher sits under it, on `p`).
 - A **Claude Code–style console** (press `/` on the home page): a prompt with slash-command completion, history, and a transcript — `/projects`, `/project vimtex`, `/now`, `/theme amber`, `/help`.
 - **Creations** browser with a live "recently pushed" line pulled from the GitHub API.
-- **Playable demos** of the featured projects (enter on a project marked ▶ play, or `/demo <name>`): a Vim-style LaTeX editor with a simulated co-editor (VimTex), a double-progression coach with an offline outbox (Incline), and a meet-up map where locations are relayed, never stored (Buds).
+- **Playable demos** of the featured projects (enter on a project marked ▸ play, or `/demo <name>`): a Vim-style LaTeX editor with a simulated co-editor (VimTex), a double-progression coach with an offline outbox (Incline), and a meet-up map where steps are relayed and Postgres keeps only one last-seen spot per person (Buds).
 - A **contact card with a QR code** (`ssh <host> card`, or `/card` in the console). Scanning it with a phone camera offers to save the contact.
 - Keyboard-driven navigation between **Creations**, **Reflections**, **Contacts**, the **Guestbook** and the **Console**.
 - Switchable color themes (teal, amber, synthwave, mono) — press `t` anytime.
 - Clickable links (OSC&nbsp;8 hyperlinks) in supporting terminals.
-- Per-session color-profile detection (truecolor / 256 / ANSI / mono).
-- Responsive layout that adapts to narrow terminals.
+- Per-session color-profile detection (truecolor / 256 / ANSI / mono), including Kitty, Ghostty, Alacritty, WezTerm and foot.
+- Responsive layout: every page fits from 50 columns up, and centers in wide windows.
 - A couple of hidden surprises for the curious. 👀
 
 ### Controls
@@ -40,7 +39,7 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 | `←` `→` / `tab` / `h` `l` | Move between sections (home) |
 | `↑` `↓` / `k` `j` | Move within a list / scroll an article |
 | `enter` | Open the selected section / item |
-| `p` | Cycle the portrait style (photo / dither / ascii) on the home page |
+| `p` | Change the portrait on the home page (stars / ascii / dots / off) |
 | `/` | Open the console (home page) |
 | `t` | Cycle the color theme |
 | `esc` | Go back |
@@ -53,7 +52,7 @@ The portfolio also answers like a CLI, so it works from scripts and pipes:
 ```sh
 ssh <host> whoami      # short bio
 ssh <host> social      # contact links
-ssh <host> resume      # plaintext resume
+ssh <host> resume      # plaintext resume with projects, papers and education
 ssh <host> projects    # selected projects
 ssh <host> now        # recently pushed repos (live from GitHub)
 ssh <host> help        # all commands
