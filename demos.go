@@ -101,6 +101,9 @@ func (m model) stepDemo(msg demoTickMsg) (model, tea.Cmd) {
 	default:
 		return m, nil
 	}
+	if m.resting = m.quiet(); m.resting {
+		return m, nil
+	}
 	return m, demoTick(m.tickEpoch)
 }
 

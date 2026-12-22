@@ -62,6 +62,8 @@ type model struct {
 	articleOpen   *article
 	width, height int
 	frame         int
+	lastKey       time.Time   // for resting the animations
+	resting       bool        // no loop is running until the next key
 	tickEpoch     int         // identifies the live animation loop; stale ticks are dropped
 	keyLog        []string    // recent landing-page keystrokes, for easter-egg detection
 	snake         *snakeState // active hidden Snake game, if any
@@ -116,6 +118,23 @@ func tick(epoch int) tea.Cmd {
 	})
 }
 
+// restAfter is how long the animations keep going without a key press. Every
+// frame sent counts as activity to the SSH server, so without a rest a forgotten
+// window would never reach idleTimeout.
+const restAfter = 3 * time.Minute
+
+func (m model) quiet() bool { return !m.lastKey.IsZero() && time.Since(m.lastKey) > restAfter }
+
+// wake restarts the animation of the page being shown.
+func (m model) wake() (model, tea.Cmd) {
+	m.resting = false
+	m.tickEpoch++
+	if m.page == pageDemo {
+		return m, demoTick(m.tickEpoch)
+	}
+	return m, tick(m.tickEpoch)
+}
+
 func (m model) Init() tea.Cmd {
 	if m.hub != nil {
 		return tea.Batch(tick(m.tickEpoch), hubSnapshotCmd(m.hub))
@@ -167,6 +186,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tick(m.tickEpoch)
 		}
 		if m.page == pageHome {
+			if m.resting = m.quiet(); m.resting {
+				return m, nil
+			}
 			return m, tick(m.tickEpoch)
 		}
 		return m, nil
@@ -191,6 +213,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		m.lastKey = time.Now()
+		if m.resting {
+			var tick tea.Cmd
+			m, tick = m.wake()
+			next, cmd := m.Update(msg)
+			return next, tea.Batch(tick, cmd)
+		}
+
 		// Global: "t" cycles color palettes from any page — except where the
 		// visitor is typing (guestbook, console), where it's just text.
 		if msg.String() == "t" && m.page != pageGuestbook && m.page != pageConsole && m.page != pageDemo {
@@ -319,9 +349,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.gbNote = ""
 			case tea.KeyRunes:
-				if len([]rune(m.input)) < maxGuestLen {
-					m.input += string(msg.Runes)
-				}
+				room := max(0, maxGuestLen-len([]rune(m.input)))
+				m.input += string(msg.Runes[:min(room, len(msg.Runes))]) // a paste arrives whole
 				m.gbNote = ""
 			case tea.KeyEsc:
 				if m.input != "" {
@@ -545,7 +574,8 @@ const maxNameLen = 24
 // cleanText makes untrusted input (SSH usernames, guestbook posts) safe to
 // render to other people's terminals: it drops control characters — which would
 // otherwise let a visitor inject escape sequences into everyone's screen — and
-// caps the length in runes.
+// invisible formatting such as text-direction overrides, and caps the length in
+// runes.
 func cleanText(s string, max int) string {
 	var b strings.Builder
 	n := 0
@@ -553,7 +583,7 @@ func cleanText(s string, max int) string {
 		if n >= max {
 			break
 		}
-		if unicode.IsControl(r) || r == '­' || (r >= 0x200b && r <= 0x200f) || (r >= 0x202a && r <= 0x202e) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
 		b.WriteRune(r)

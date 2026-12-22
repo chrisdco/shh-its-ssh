@@ -78,7 +78,7 @@ that hasn't started `Run()` yet would block on its unbuffered message channel. A
 freshly-connected session also pulls an initial snapshot in `Init` (`hubSnapshotCmd`).
 
 **Persistence** (`store.go`): on join/post the visit count + entries are written
-atomically to `$DATA_DIR/guestbook.json` and loaded in `newHub`. With `DATA_DIR`
+(through `hub.save`, which keeps saves in order) atomically to `$DATA_DIR/guestbook.json` and loaded in `newHub`. With `DATA_DIR`
 unset or not writable the store is a no-op (in-memory only) — the app always boots.
 
 **Abuse protection** (`ratelimit.go`): `rateLimitMiddleware` rejects an IP that
@@ -119,6 +119,10 @@ Standard Elm architecture: `Init` / `Update(msg) -> (model, cmd)` / `View() -> s
 `pageSecret`.
 
 ### Animation: the tick + epoch pattern
+
+Animations rest after `restAfter` without a key press and `wake` on the next one.
+Every frame sent resets the SSH idle timer, so without the rest a forgotten window
+would hold its session until `maxTimeout`.
 
 `tick(epoch)` schedules a `tickMsg{epoch}` every 100ms. Only the boot and home
 pages animate, so `Update` reschedules the tick **only** while on those pages.

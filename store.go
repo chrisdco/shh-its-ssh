@@ -55,11 +55,17 @@ func (s *store) load() (int, []guestEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := os.ReadFile(s.path)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return 0, nil
 	}
 	var p persisted
-	if err := json.Unmarshal(b, &p); err != nil {
+	if err == nil {
+		err = json.Unmarshal(b, &p)
+	}
+	if err != nil {
+		// Set it aside: the next save would replace it with an empty wall.
+		fmt.Println("guestbook unreadable, kept as .damaged:", err)
+		_ = os.Rename(s.path, s.path+".damaged")
 		return 0, nil
 	}
 	entries := make([]guestEntry, len(p.Entries))

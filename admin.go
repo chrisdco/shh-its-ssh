@@ -146,11 +146,9 @@ func (h *hub) removeWhere(match func(guestEntry) bool) int {
 	}
 	n := len(h.entries) - len(kept)
 	h.entries = kept
-	visits := h.visits
-	entries := append([]guestEntry(nil), kept...)
 	h.mu.Unlock()
 	if n > 0 {
-		h.store.save(visits, entries)
+		h.save()
 		h.broadcast()
 	}
 	return n

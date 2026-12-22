@@ -42,7 +42,8 @@ type hub struct {
 	visits   int
 	posts    *limiter
 	store    *store
-	blocked  []string // $BLOCKED_WORDS, lowercased
+	saving   sync.Mutex // held while writing to store; never take it under mu
+	blocked  []string   // $BLOCKED_WORDS, lowercased
 }
 
 func newHub(st *store) *hub {
@@ -87,14 +88,21 @@ func (h *hub) broadcast() {
 	}
 }
 
+// save writes the current state to disk. Saves take turns and each one reads the
+// state when its turn comes, so an older copy never lands on top of a newer one.
+func (h *hub) save() {
+	h.saving.Lock()
+	defer h.saving.Unlock()
+	st := h.snapshot()
+	h.store.save(st.visits, st.entries)
+}
+
 func (h *hub) join(p *tea.Program) {
 	h.mu.Lock()
 	h.programs[p] = struct{}{}
 	h.visits++
-	visits := h.visits
-	entries := append([]guestEntry(nil), h.entries...)
 	h.mu.Unlock()
-	h.store.save(visits, entries)
+	h.save()
 	h.broadcast()
 }
 
@@ -125,10 +133,8 @@ func (h *hub) post(ip, name, text string) string {
 	if len(h.entries) > maxGuestEntries {
 		h.entries = h.entries[len(h.entries)-maxGuestEntries:]
 	}
-	visits := h.visits
-	entries := append([]guestEntry(nil), h.entries...)
 	h.mu.Unlock()
-	h.store.save(visits, entries)
+	h.save()
 	h.broadcast()
 	return ""
 }
@@ -179,6 +185,7 @@ func newModel(s ssh.Session, pty ssh.Pty, h *hub) model {
 	m.greetWord = greetWord(time.Now().In(greetLocation()))
 	m.clientHint = clientHint(s, pty)
 	m.remoteIP = postKey(s)
+	m.lastKey = time.Now()
 	m.hub = h
 
 	r := lipgloss.NewRenderer(s)
@@ -210,7 +217,11 @@ func teaMiddleware(h *hub) wish.Middleware {
 					case <-ctx.Done():
 						p.Quit()
 						return
-					case w := <-winCh:
+					case w, open := <-winCh:
+						if !open { // the client is gone; wait for ctx
+							winCh = nil
+							continue
+						}
 						p.Send(tea.WindowSizeMsg{Width: w.Width, Height: w.Height})
 					}
 				}
