@@ -26,10 +26,6 @@ import (
 //   - portraitASCII: a short character ramp. Works literally everywhere.
 //   - portraitDots: Atkinson-dithered braille (2×4 dots per cell). Some fonts
 //     draw unlit braille dots as rings, so it is not the default.
-//   - portraitPhoto: each cell is sampled as a 4×8 grid and the best-fitting
-//     block glyph (halves, quadrants, eighths) is chosen with a two-tone
-//     least-squares fit — the idea that makes chafa look sharp — then both
-//     tones are shades of the text color. Needs 256 colors or better.
 
 //go:embed assets/portrait.png
 var portraitPNG []byte
@@ -40,12 +36,11 @@ const (
 	portraitStars portraitStyle = iota
 	portraitASCII
 	portraitDots
-	portraitPhoto
 	portraitOff
 	numPortraitStyles
 )
 
-var portraitNames = [numPortraitStyles]string{"stars", "ascii", "dots", "photo", "off"}
+var portraitNames = [numPortraitStyles]string{"stars", "ascii", "dots", "off"}
 
 func (s portraitStyle) String() string { return portraitNames[s] }
 
@@ -158,155 +153,14 @@ func boxBlur(v []float64, w, h int) []float64 {
 
 // ── Cell grid ─────────────────────────────────────────────────────────────────
 
-// pcell is one terminal cell. fg/bg are tones in [0,1] that become shades of
-// the tint color; a negative tone means "no color" (terminal default).
+// pcell is one terminal cell. fg is a tone in [0,1] that becomes a shade of the
+// tint color; a negative tone means "no color" (terminal default).
 type pcell struct {
-	ch     rune
-	fg, bg float64
+	ch rune
+	fg float64
 }
 
-func blank() pcell { return pcell{ch: ' ', fg: -1, bg: -1} }
-
-// ── Photo: best-fit block glyphs, two tones per cell ──────────────────────────
-
-const subW, subH = 4, 8
-
-type glyph struct {
-	ch   rune
-	mask [subH][subW]bool // true = foreground pixel
-}
-
-var blockGlyphs = buildGlyphs()
-
-func buildGlyphs() []glyph {
-	mk := func(ch rune, f func(x, y int) bool) glyph {
-		g := glyph{ch: ch}
-		for y := 0; y < subH; y++ {
-			for x := 0; x < subW; x++ {
-				g.mask[y][x] = f(x, y)
-			}
-		}
-		return g
-	}
-	top := func(y int) bool { return y < subH/2 }
-	left := func(x int) bool { return x < subW/2 }
-	gs := []glyph{
-		mk('█', func(x, y int) bool { return true }),
-		mk('▀', func(x, y int) bool { return top(y) }),
-		mk('▌', func(x, y int) bool { return left(x) }),
-		mk('▘', func(x, y int) bool { return top(y) && left(x) }),
-		mk('▝', func(x, y int) bool { return top(y) && !left(x) }),
-		mk('▖', func(x, y int) bool { return !top(y) && left(x) }),
-		mk('▗', func(x, y int) bool { return !top(y) && !left(x) }),
-		mk('▚', func(x, y int) bool { return top(y) == left(x) }),
-	}
-	// Lower eighths and left fractions give sub-cell precision along edges.
-	for i, ch := range []rune{'▁', '▂', '▃', '▅', '▆', '▇'} {
-		n := []int{1, 2, 3, 5, 6, 7}[i]
-		gs = append(gs, mk(ch, func(x, y int) bool { return y >= subH-n }))
-	}
-	return append(gs,
-		mk('▎', func(x, y int) bool { return x < 1 }),
-		mk('▊', func(x, y int) bool { return x < 3 }),
-	)
-}
-
-// complement maps a glyph to its inverse, so a dark foreground region can be
-// left empty by drawing the other glyph with the lit region as foreground.
-var complement = map[rune]rune{
-	'▀': '▄', '▌': '▐', '▘': '▟', '▝': '▙', '▖': '▜', '▗': '▛', '▚': '▞',
-}
-
-func renderPhotoCells(src *grayImage, cols, rows int) [][]pcell {
-	pw, ph := cols*subW, rows*subH
-	px := src.resample(pw, ph)
-	sharpen(px, pw, ph, 0.6)
-	grid := make([][]pcell, rows)
-	var sub [subH][subW]float64
-	for cy := 0; cy < rows; cy++ {
-		grid[cy] = make([]pcell, cols)
-		for cx := 0; cx < cols; cx++ {
-			bright := false
-			for y := 0; y < subH; y++ {
-				for x := 0; x < subW; x++ {
-					v := px[(cy*subH+y)*pw+cx*subW+x]
-					sub[y][x] = v
-					bright = bright || v >= blackCut
-				}
-			}
-			if !bright {
-				grid[cy][cx] = blank()
-				continue
-			}
-			grid[cy][cx] = fitCell(&sub)
-		}
-	}
-	return grid
-}
-
-// fitCell tries every glyph, gives each region its mean tone, and keeps the
-// glyph with the smallest squared error.
-func fitCell(sub *[subH][subW]float64) pcell {
-	bestErr := math.Inf(1)
-	best := blank()
-	for gi := range blockGlyphs {
-		g := &blockGlyphs[gi]
-		var fs, bs, fn, bn float64
-		for y := 0; y < subH; y++ {
-			for x := 0; x < subW; x++ {
-				if g.mask[y][x] {
-					fs += sub[y][x]
-					fn++
-				} else {
-					bs += sub[y][x]
-					bn++
-				}
-			}
-		}
-		fm, bm := -1.0, -1.0
-		if fn > 0 {
-			fm = fs / fn
-		}
-		if bn > 0 {
-			bm = bs / bn
-		}
-		var e float64
-		for y := 0; y < subH; y++ {
-			for x := 0; x < subW; x++ {
-				m := bm
-				if g.mask[y][x] {
-					m = fm
-				}
-				d := sub[y][x] - m
-				e += d * d
-			}
-		}
-		if e < bestErr-1e-12 {
-			bestErr = e
-			best = toneCell(g.ch, fm, bm)
-		}
-	}
-	return best
-}
-
-// toneCell turns a fitted glyph into a cell, leaving near-black regions empty
-// (terminal background) instead of painting them a dark shade.
-func toneCell(ch rune, fm, bm float64) pcell {
-	fLit, bLit := fm >= blackCut, bm >= blackCut
-	switch {
-	case !fLit && !bLit:
-		return blank()
-	case fLit && bLit:
-		return pcell{ch: ch, fg: fm, bg: bm}
-	case fLit:
-		return pcell{ch: ch, fg: fm, bg: -1}
-	default:
-		if inv, ok := complement[ch]; ok {
-			return pcell{ch: inv, fg: bm, bg: -1}
-		}
-		return blank()
-	}
-}
+func blank() pcell { return pcell{ch: ' ', fg: -1} }
 
 // ── Dots: Atkinson-dithered braille ─────────────────────────────────────────
 
@@ -375,7 +229,7 @@ func brailleCell(on []bool, pw, cx, cy int, tone float64) pcell {
 	if bits == 0 {
 		return blank()
 	}
-	return pcell{ch: 0x2800 + bits, fg: tone, bg: -1}
+	return pcell{ch: 0x2800 + bits, fg: tone}
 }
 
 // ── Stars and ASCII: glyphs from faint to bright ──────────────────────────────
@@ -406,7 +260,7 @@ func (g glyphRamp) render(src *grayImage, cols, rows int) [][]pcell {
 				grid[y][x] = blank()
 				continue
 			}
-			grid[y][x] = pcell{ch: ch, fg: glyphTone(v), bg: -1}
+			grid[y][x] = pcell{ch: ch, fg: glyphTone(v)}
 		}
 	}
 	return grid
@@ -441,14 +295,7 @@ func cellsToANSI(grid [][]pcell, p termenv.Profile, tint [3]uint8) string {
 		for _, c := range row {
 			var seq string
 			if p != termenv.Ascii && c.ch != ' ' {
-				var parts []string
-				if c.fg >= 0 {
-					parts = append(parts, p.Color(shade(tint, c.fg)).Sequence(false))
-				}
-				if c.bg >= 0 {
-					parts = append(parts, p.Color(shade(tint, c.bg)).Sequence(true))
-				}
-				seq = strings.Join(parts, ";")
+				seq = p.Color(shade(tint, c.fg)).Sequence(false)
 			}
 			if seq != cur {
 				b.WriteString("\x1b[0m")
@@ -478,19 +325,9 @@ type portraitKey struct {
 
 var portraitCache sync.Map // portraitKey → string
 
-// effectiveStyle maps a requested style to one the terminal can show well:
-// 16 colors can't carry a shaded photo, so it falls back to the dots.
-func effectiveStyle(style portraitStyle, p termenv.Profile) portraitStyle {
-	if style == portraitPhoto && (p == termenv.Ascii || p == termenv.ANSI) {
-		return portraitDots
-	}
-	return style
-}
-
 // renderPortrait returns the portrait in the given style, at most maxRows tall,
 // tinted with the text color. Results are cached: the home page redraws often.
 func renderPortrait(style portraitStyle, maxRows int, p termenv.Profile, tint [3]uint8) string {
-	style = effectiveStyle(style, p)
 	cols, rows := portraitSize(maxRows)
 	key := portraitKey{style, rows, p, tint}
 	if v, ok := portraitCache.Load(key); ok {
@@ -502,8 +339,6 @@ func renderPortrait(style portraitStyle, maxRows int, p termenv.Profile, tint [3
 	}
 	var grid [][]pcell
 	switch style {
-	case portraitPhoto:
-		grid = renderPhotoCells(src, cols, rows)
 	case portraitDots:
 		grid = renderDotCells(src, cols, rows)
 	case portraitASCII:

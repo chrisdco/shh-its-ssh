@@ -90,7 +90,7 @@ func init() {
 			m = m.setTheme(arg)
 			return m, "Theme: " + themes[m.themeIndex].name, nil
 		}},
-		{"/portrait", "[style]", "stars, ascii, dots, photo or off", func(m model, arg string) (model, string, tea.Cmd) {
+		{"/portrait", "[style]", "stars, ascii, dots or off", func(m model, arg string) (model, string, tea.Cmd) {
 			next := (m.portrait + 1) % numPortraitStyles
 			for i, name := range portraitNames {
 				if strings.EqualFold(arg, name) {

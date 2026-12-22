@@ -157,7 +157,7 @@ the bottom when the window is short.
 ## Portrait (`portrait.go`)
 
 On by default at the left of home (`homePortrait`), from 80x24 up; smaller windows
-drop it. It is rendered at runtime from one embedded grayscale tone map,
+drop it. The switcher under it names the styles. It is rendered at runtime from one embedded grayscale tone map,
 `assets/portrait.png`. To change the photo, run
 `go run ./tools/portrait -crop left,top,right,bottom photo.jpg` and rebuild: no
 style is tuned to one face. Dark backdrops work best. It is **monochrome by
@@ -170,15 +170,11 @@ background. Styles, cycled with `p` or `/portrait` (`model.portrait`), then off:
 - **dots** — unsharp, then Atkinson-dithered braille (2×4 dots), shaded by tone.
   DejaVu draws unlit braille dots as rings, which muddies it, so keep it off the
   default.
-- **photo** — each cell is sampled as 4×8 subpixels and the best-fitting block
-  glyph (halves, quadrants, eighths) is chosen with a two-tone least-squares fit
-  (chafa-style). Needs 256 colors or truecolor; on 16-color/mono terminals
-  `renderPortrait` falls back to dots.
 
 `renderPortrait` caches by (style, rows, color profile, tint) since the home page
 redraws every tick. A star that twinkles
-resends its whole line, portrait included. Glyph styles use a dozen shades to keep
-that small; the photo is too heavy, so **the sky holds still beside the photo**.
+resends its whole line, portrait included. A dozen shades keep that small;
+**avoid styles that color every cell differently**.
 The Dockerfile must `COPY assets` — `go:embed` fails the build otherwise.
 
 ## Console (`console.go`)

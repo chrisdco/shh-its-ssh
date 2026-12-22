@@ -81,7 +81,7 @@ Full detail in [`AGENTS.md`](./AGENTS.md). The essentials:
 | `presence.go` | `hub` (presence + guestbook), `teaMiddleware`, `newModel`. |
 | `layout.go` | Shared page frame: canvas width, header, key hints, list windowing, color-profile detection. |
 | `sky.go` | Home header: ASCII name, stars, moon. |
-| `portrait.go` | Monochrome portrait styles (stars / ascii / dots / photo / off) from `assets/portrait.png`. |
+| `portrait.go` | Monochrome portrait styles (stars / ascii / dots / off) from `assets/portrait.png`. |
 | `console.go` | Claude Code–style console page (slash commands, completion, history). |
 | `demos.go` | Playable demos of VimTex, Incline and Buds (Creations → enter, or `/demo`). |
 | `card.go` | Contact card with a scannable QR code (`ssh host card`, `/card`, `card.txt`). |

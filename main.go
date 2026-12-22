@@ -798,21 +798,17 @@ func (m model) viewHome() string {
 	}
 	room := func(foot string) int { return m.height - lipgloss.Height(foot) + 1 } // rows above the tabs
 
-	withFace := foot("p", "portrait")
-	if face, cols := m.homePortrait(room(withFace)); face != "" {
+	plain := foot()
+	if face, cols := m.homePortrait(room(plain)); face != "" {
 		text := m
 		text.width -= cols + portraitGutter
-		if m.portrait == portraitPhoto {
-			text.frame = 0 // see homePortrait
-		}
 		gutter := strings.Repeat(" ", portraitGutter)
-		return lipgloss.JoinHorizontal(lipgloss.Top, face, gutter, text.homeIntro(room(withFace), false)) + withFace
+		return lipgloss.JoinHorizontal(lipgloss.Top, face, gutter, text.homeIntro(room(plain), false)) + plain
 	}
-	plain := foot()
 	if on := m; m.portrait == portraitOff {
 		on.portrait = portraitStars
-		if face, _ := on.homePortrait(room(withFace)); face != "" {
-			plain = withFace // "p" would bring it back
+		if face, _ := on.homePortrait(room(plain)); face != "" {
+			plain = foot("p", "portrait") // the switcher is hidden with the face
 		}
 	}
 	return m.homeIntro(room(plain), true) + plain
@@ -868,25 +864,36 @@ const (
 	portraitGutter = 4
 	portraitText   = 40 // narrowest the bio gets beside the portrait
 	portraitMin    = 16 // rows below which a face stops being readable
-	portraitMax    = 28
+	portraitMax    = 22
 )
 
-// homePortrait renders the portrait for the left of the home page and returns
-// its width, or "" when it is off or the window is too small to show it well.
-//
-// Every star that twinkles resends its whole line, portrait included. That is
-// cheap for glyphs but not for the photo (two colors a cell), so the sky holds
-// still beside the photo.
+// homePortrait renders the portrait for the left of the home page, with its
+// switcher underneath, and returns its width. It returns "" when the portrait is
+// off or the window is too small to show it well.
 func (m model) homePortrait(room int) (string, int) {
 	if m.portrait == portraitOff || m.width == 0 || m.height == 0 {
 		return "", 0
 	}
-	for rows := min(room, portraitMax); rows >= portraitMin; rows-- {
+	for rows := min(room-2, portraitMax); rows >= portraitMin; rows-- {
 		if cols, _ := portraitSize(rows); cols+portraitGutter+portraitText <= m.width {
-			return renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg))), cols
+			face := renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg)))
+			return face + "\n\n" + lipgloss.PlaceHorizontal(cols, lipgloss.Center, m.portraitSwitcher()), cols
 		}
 	}
 	return "", 0
+}
+
+// portraitSwitcher names the styles, with the current one lit.
+func (m model) portraitSwitcher() string {
+	out := m.styles.body.Render("p")
+	for st := portraitStars; st < portraitOff; st++ {
+		if st == m.portrait {
+			out += "  " + m.styles.name.Render(st.String())
+		} else {
+			out += "  " + m.styles.dim.Render(st.String())
+		}
+	}
+	return out
 }
 
 func (m model) colorProfile() termenv.Profile {

@@ -14,8 +14,8 @@ import (
 
 func TestPortraitRendersAtRequestedHeight(t *testing.T) {
 	tint := parseHex("#d4d4d4")
-	for _, style := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitPhoto} {
-		for _, rows := range []int{12, 18, 24} {
+	for _, style := range []portraitStyle{portraitStars, portraitASCII, portraitDots} {
+		for _, rows := range []int{12, 18, portraitMax} {
 			out := renderPortrait(style, rows, termenv.TrueColor, tint)
 			if got := lipgloss.Height(out); got != rows {
 				t.Fatalf("%v rows=%d: height %d", style, rows, got)
@@ -31,10 +31,7 @@ func TestPortraitRendersAtRequestedHeight(t *testing.T) {
 func TestPortraitIsMonochromeInTextColor(t *testing.T) {
 	// Every color emitted must be a shade of the tint: r:g:b stays in the
 	// tint's proportions (here a pure gray, so r == g == b).
-	out := renderPortrait(portraitPhoto, 20, termenv.TrueColor, [3]uint8{200, 200, 200})
-	if !strings.ContainsAny(out, "▀▄▌▐█") {
-		t.Fatal("photo mode should use block glyphs")
-	}
+	out := renderPortrait(portraitStars, 20, termenv.TrueColor, [3]uint8{200, 200, 200})
 	re := regexp.MustCompile(`[34]8;2;(\d+);(\d+);(\d+)`)
 	ms := re.FindAllStringSubmatch(out, -1)
 	if len(ms) == 0 {
@@ -63,25 +60,21 @@ func TestPortraitStylesUseTheirGlyphs(t *testing.T) {
 	}
 }
 
-func TestPortraitDegradesWithoutColor(t *testing.T) {
-	// 16-color and plain terminals can't carry a shaded photo: fall back to the
-	// dots, and emit no escape codes at all for Ascii.
-	out := renderPortrait(portraitPhoto, 16, termenv.Ascii, [3]uint8{})
-	if strings.Contains(out, "[") {
-		t.Fatal("ascii profile must not emit escape codes")
-	}
-	if strings.ContainsAny(out, "▀▄") {
-		t.Fatal("photo should fall back to braille on a mono terminal")
+func TestPortraitHasNoEscapesWithoutColor(t *testing.T) {
+	for st := portraitStars; st < portraitOff; st++ {
+		if strings.Contains(renderPortrait(st, 16, termenv.Ascii, [3]uint8{}), "\x1b") {
+			t.Fatalf("%v: the plain profile must not emit escape codes", st)
+		}
 	}
 }
 
 func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
 	m := testModel() // 120x40
 	m.page = pageHome
-	if m.portrait != portraitStars || !strings.Contains(m.viewHome(), "portrait") {
+	if m.portrait != portraitStars || !strings.Contains(m.viewHome(), "p  stars  ascii  dots") {
 		t.Fatal("the portrait should be on the home page by default")
 	}
-	for _, st := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitPhoto, portraitOff} {
+	for _, st := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitOff} {
 		m.portrait = st
 		for _, size := range [][2]int{{80, 24}, {84, 30}, {100, 30}, {120, 40}, {160, 50}} {
 			m.width, m.height = size[0], size[1]
@@ -95,7 +88,7 @@ func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
 		}
 	}
 	m.portrait, m.width, m.height = portraitStars, 60, 40
-	if strings.Contains(m.viewHome(), "portrait") {
+	if strings.Contains(m.viewHome(), "p  stars  ascii  dots") {
 		t.Fatal("portrait should be dropped on a narrow terminal")
 	}
 }
@@ -117,7 +110,7 @@ func TestMoonStandsInForThePortrait(t *testing.T) {
 func TestPortraitToggleKey(t *testing.T) {
 	m := testModel()
 	m.page = pageHome
-	for _, want := range []portraitStyle{portraitASCII, portraitDots, portraitPhoto, portraitOff, portraitStars} {
+	for _, want := range []portraitStyle{portraitASCII, portraitDots, portraitOff, portraitStars} {
 		next, _ := m.Update(keyMsg("p"))
 		m = next.(model)
 		if m.portrait != want {
@@ -151,7 +144,7 @@ func TestDumpHome(t *testing.T) {
 	if err := os.WriteFile(path+".creations", []byte(c.viewCreations()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, st := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitPhoto, portraitOff} {
+	for _, st := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitOff} {
 		m.portrait = st
 		if err := os.WriteFile(path+"."+st.String(), []byte(m.viewHome()), 0o644); err != nil {
 			t.Fatal(err)
