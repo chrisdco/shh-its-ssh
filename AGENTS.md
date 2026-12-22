@@ -138,16 +138,33 @@ checks for hidden sequences via `endsWith`:
 `pageSecret` shows a secret-hunt meter (`secretsFound` / `totalSecrets`). Update
 `totalSecrets` if you add another egg.
 
+## Page layout (`layout.go`)
+
+`View()` runs every page through `canvas()` (width capped at `canvasWidth`, minus
+margins) and `place()` (left margin, centered in wide windows). Views therefore
+draw from column 0 and treat `m.width` as the space they really have. Build pages
+with `header(title, sub)`, `hints(key, label, …)` and `screen(head, body, foot)`;
+`screen` cuts the body, never the title or hints, when the window is short.
+`marker`/`item` draw selectable rows. `TestEveryPageFitsTheWindow` renders every
+page from 50x24 up: **add new pages to it.** Running text wraps at `prose()`.
+
+## Home sky (`sky.go`)
+
+The ASCII name, hand-placed stars that brighten and fade in place, and a line-art
+moon on canvases of `moonFrom` columns or more. The home bio drops paragraphs from
+the bottom when the window is short.
+
 ## Portrait (`portrait.go`)
 
-The home-page portrait is rendered at runtime from one embedded grayscale
+Off by default (`portraitOff`); `p` on home or `/portrait` turns it on, and it then
+replaces the moon and sits right of the bio. It is rendered at runtime from one embedded grayscale
 tone map, `assets/portrait.png` (cropped, black-pointed, mild CLAHE —
 regenerate with `tools/portrait/prep.py`). It is **monochrome by design**: every
 glyph is a shade of the theme's *text* color (`theme.fg`), never full color.
 Tones below `blackCut` are left empty so the subject floats on the terminal's own
-background. Three styles, cycled with `p` on home (`model.portrait`):
+background. Three styles, cycled with `p` (`model.portrait`):
 
-- **photo** (default) — each cell is sampled as 4×8 subpixels and the
+- **photo** — each cell is sampled as 4×8 subpixels and the
   best-fitting block glyph (halves, quadrants, eighths) is chosen with a
   two-tone least-squares fit (chafa-style). Needs 256 colors or truecolor; on
   16-color/mono terminals `renderPortrait` falls back to dither.
@@ -155,8 +172,8 @@ background. Three styles, cycled with `p` on home (`model.portrait`):
 - **ascii** — a short density ramp (` .:-=+*#%@`), shaded by tone.
 
 `renderPortrait` caches by (style, rows, color profile, tint) since the home page
-redraws every tick. **Keep the portrait off the animated lines**: the name
-banner sits above the portrait+bio row so bubbletea's line diff never resends the
+redraws every tick. **Keep the portrait off the animated lines**: the sky
+sits above the portrait+bio row so bubbletea's line diff never resends the
 photo (a shaded photo beside an animated line costs ~150 KB/s per visitor).
 The Dockerfile must `COPY assets` — `go:embed` fails the build otherwise.
 
@@ -174,7 +191,7 @@ because the visitor is typing.
 ## Demos (`demos.go`)
 
 `creation.demo` (a `demoKind`) marks a project as playable; Creations shows
-"▶ play" and enter/`d` calls `startDemo`, as does `/demo <name>` in the console.
+"▸ play" and enter/`d` calls `startDemo`, as does `/demo <name>` in the console.
 Each demo is a small state struct on the model (`vim`, `lift`, `buds`; only the
 active one is non-nil). VimTex and Buds animate with `demoTick`/`demoTickMsg`,
 gated by `tickEpoch` like every other loop; Incline is turn-based. Esc returns
@@ -214,7 +231,10 @@ auth + middleware stack on a loopback port.
 
 ## Theming
 
-`theme` is an accent/fg/dim palette; `themes[0]` is the default. `makeStyles(r, t)`
+`theme` is an accent/fg/dim/rule palette plus a named accent for 16-color
+terminals (`theme.on`); `themes[0]` is the default. Use `m.theme()` in views, not
+`themes[m.themeIndex]`. `profileFor` maps `$TERM` to a color profile. Articles use
+the theme too (`articleStyle`). `makeStyles(r, t)`
 builds the per-session `styles` from a renderer + theme. `t` cycles palettes from
 any page (handled at the top of the `KeyMsg` case, so it works everywhere) except
 while typing in the guestbook or console (`/theme <name>` works there). Runtime theme switching rebuilds `styles` from the

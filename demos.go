@@ -20,7 +20,7 @@ import (
 //   - Incline: log sets, get a double-progression suggestion with a reason;
 //     go offline and watch sets queue in the outbox until you reconnect.
 //   - Buds:    walk to a meeting point with two friends; location updates are
-//     relayed, and the "rows written" counter stays at zero.
+//     relayed, and Postgres keeps only one last-seen spot per person.
 //
 // VimTex and Buds animate, so they run a demoTick loop gated by tickEpoch like
 // every other animated page.
@@ -137,11 +137,6 @@ func (m model) viewDemo() string {
 		return m.viewBudsDemo()
 	}
 	return ""
-}
-
-func (m model) demoHeader(title, sub string) string {
-	return "\n" + m.styles.title.Render(title) + m.styles.dim.Render("  ·  "+sub) + "\n" +
-		m.styles.dim.Render("──────────────") + "\n\n"
 }
 
 // ── VimTex: modal editing + a concurrent collaborator ─────────────────────────
@@ -364,7 +359,7 @@ var (
 	reSubB  = regexp.MustCompile(`_\{([^{}]*)\}`)
 	reSup   = regexp.MustCompile(`\^(\w)`)
 	reSub   = regexp.MustCompile(`_(\w)`)
-	reParen = regexp.MustCompile(`\(([^()\s]{1,3})\)`)
+	reParen = regexp.MustCompile(`(^|[^\^_])\(([^()\s]{1,3})\)`)
 	symbols = strings.NewReplacer(
 		`\alpha`, "α", `\beta`, "β", `\gamma`, "γ", `\delta`, "δ", `\theta`, "θ",
 		`\lambda`, "λ", `\mu`, "μ", `\pi`, "π", `\sigma`, "σ", `\phi`, "φ", `\omega`, "ω",
@@ -372,7 +367,7 @@ var (
 		`\geq`, "≥", `\neq`, "≠", `\to`, "→", `\,`, " ", `\;`, " ", `\quad`, "  ",
 	)
 	supMap = strings.NewReplacer("0", "⁰", "1", "¹", "2", "²", "3", "³", "4", "⁴", "5", "⁵",
-		"6", "⁶", "7", "⁷", "8", "⁸", "9", "⁹", "+", "⁺", "-", "⁻", "n", "ⁿ", "i", "ⁱ", "π", "ᐢ")
+		"6", "⁶", "7", "⁷", "8", "⁸", "9", "⁹", "+", "⁺", "-", "⁻", "n", "ⁿ", "i", "ⁱ")
 	subMap = strings.NewReplacer("0", "₀", "1", "₁", "2", "₂", "3", "₃", "4", "₄", "5", "₅",
 		"6", "₆", "7", "₇", "8", "₈", "9", "₉", "n", "ₙ", "i", "ᵢ", "=", "₌", "+", "₊")
 )
@@ -386,22 +381,33 @@ func latexPreview(s string) string {
 		s = reSqrt.ReplaceAllString(s, "√($1)")
 	}
 	s = symbols.Replace(s)
-	s = reSupB.ReplaceAllStringFunc(s, func(x string) string { return supMap.Replace(x[2 : len(x)-1]) })
-	s = reSubB.ReplaceAllStringFunc(s, func(x string) string { return subMap.Replace(x[2 : len(x)-1]) })
-	s = reSup.ReplaceAllStringFunc(s, func(x string) string { return supMap.Replace(x[1:]) })
-	s = reSub.ReplaceAllStringFunc(s, func(x string) string { return subMap.Replace(x[1:]) })
+	script := func(mark string, m *strings.Replacer) func(string) string {
+		return func(x string) string {
+			x = strings.Trim(x[1:], "{}")
+			if out := m.Replace(x); !strings.ContainsAny(out, x) {
+				return out
+			} else if len([]rune(x)) == 1 {
+				return mark + x
+			}
+			return mark + "(" + x + ")" // no Unicode form for all of it
+		}
+	}
+	s = reSupB.ReplaceAllStringFunc(s, script("^", supMap))
+	s = reSubB.ReplaceAllStringFunc(s, script("_", subMap))
+	s = reSup.ReplaceAllStringFunc(s, script("^", supMap))
+	s = reSub.ReplaceAllStringFunc(s, script("_", subMap))
 	// Drop the parentheses around single tokens: (1)/(3) → 1/3.
-	s = reParen.ReplaceAllString(s, "$1")
+	s = reParen.ReplaceAllString(s, "$1$2")
 	return s
 }
 
 func (m model) viewVimDemo() string {
 	v := m.vim
-	t := themes[m.themeIndex]
+	t := m.theme()
 	cursor := m.newStyle().Reverse(true)
 	ghost := m.newStyle().Foreground(t.accent).Underline(true)
 
-	paneW := clamp((m.width-10)/2, 24, 52)
+	paneW := clamp((m.width-5)/2, 20, 52)
 	inner := paneW - 2 // inside the padding
 	var src, prev []string
 	for r, line := range v.buf {
@@ -438,7 +444,7 @@ func (m model) viewVimDemo() string {
 		prev = append(prev, m.styles.body.Render(p))
 	}
 	box := func(title string, lines []string) string {
-		return m.newStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.dim).Padding(0, 1).Width(paneW).
+		return m.newStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.rule).Padding(0, 1).Width(paneW).
 			Render(m.styles.dim.Render(title) + "\n" + strings.Join(lines, "\n"))
 	}
 	panes := lipgloss.JoinHorizontal(lipgloss.Top, box("source", src), " ", box("preview", prev))
@@ -454,13 +460,16 @@ func (m model) viewVimDemo() string {
 	if v.ghostDone {
 		peer = m.styles.dim.Render(ghostName + " is idle")
 	}
-	status := mode + m.styles.dim.Render("   ·   room k7q2xp · 2 editors · ") + peer
-	out := m.demoHeader("VimTex", "a shared room, rendered live") + panes + "\n" + status + "\n"
+	status := mode + m.styles.dim.Render("  ·  2 editors, ") + peer
+	body := panes + "\n" + status + "\n"
 	if v.msg != "" {
-		out += m.styles.dim.Render(v.msg) + "\n"
+		body += m.styles.dim.Render(v.msg)
 	}
-	out += "\n" + m.styles.hint.Render("[hjkl move · i/a/A/o insert · esc normal · x · dd · :q or esc to leave]")
-	return out
+	keys := []string{"hjkl", "move", "i a A o", "insert", "x dd", "delete", "esc", "leave"}
+	if v.insert {
+		keys = []string{"type", "to edit", "esc", "back to normal mode"}
+	}
+	return m.screen(m.header("VimTex", "a shared room, rendered live"), body, m.hints(keys...))
 }
 
 // ── Incline: double progression + an offline outbox ───────────────────────────
@@ -603,21 +612,19 @@ func joinInts(xs []int) string {
 
 func (m model) viewLiftDemo() string {
 	l := m.lift
-	out := m.demoHeader("Incline", "the offline coach")
-	out += m.styles.name.Render("Back squat") + m.styles.dim.Render(fmt.Sprintf("   %d×%d–%d   @ %.1f kg", liftSets, liftRepsLo, liftRepsHi, l.current.weight)) + "\n\n"
+	out := m.styles.name.Render("Back squat") + m.styles.dim.Render(fmt.Sprintf("   %d×%d–%d   @ %.1f kg", liftSets, liftRepsLo, liftRepsHi, l.current.weight)) + "\n\n"
 	for i := 0; i < liftSets; i++ {
 		switch {
 		case i < len(l.current.reps):
 			out += m.styles.body.Render(fmt.Sprintf("  set %d   %2d reps   RPE %.1f   ✓", i+1, l.current.reps[i], l.current.rpe[i])) + "\n"
 		case i == len(l.current.reps):
-			out += m.styles.selected.String() + m.styles.name.Render(fmt.Sprintf("set %d   ‹ %2d reps ›   RPE %.1f ↕", i+1, l.reps, l.rpe)) + "\n"
+			out += m.marker(true) + m.styles.name.Render(fmt.Sprintf("set %d   ‹ %2d reps ›   RPE %.1f ↕", i+1, l.reps, l.rpe)) + "\n"
 		default:
 			out += m.styles.dim.Render(fmt.Sprintf("  set %d   —", i+1)) + "\n"
 		}
 	}
 	if l.advice != "" {
-		out += "\n" + m.styles.name.Render("Next time") + "\n" + m.styles.body.Render(m.wrapText(l.advice, clamp(m.width-4, 30, 72))) + "\n"
-		out += m.styles.dim.Render("[enter] start the next session") + "\n"
+		out += "\n" + m.styles.name.Render("Next time") + "\n" + m.styles.body.Render(m.wrapText(l.advice, m.prose())) + "\n"
 	}
 	if len(l.history) > 0 {
 		out += "\n" + m.styles.dim.Render("history") + "\n"
@@ -633,11 +640,19 @@ func (m model) viewLiftDemo() string {
 	if l.note != "" {
 		out += m.styles.dim.Render(l.note) + "\n"
 	}
-	out += "\n" + m.styles.hint.Render("[← → reps · ↑ ↓ RPE · enter log set · o toggle offline · esc back]")
-	return out
+	keys := []string{"← →", "reps", "↑ ↓", "RPE", "enter", "log set"}
+	if len(l.current.reps) >= liftSets {
+		keys = []string{"enter", "next session"}
+	}
+	network := "go offline"
+	if l.offline {
+		network = "go online"
+	}
+	return m.screen(m.header("Incline", "the offline coach"), out,
+		m.hints(append(keys, "o", network, "esc", "back")...))
 }
 
-// ── Buds: converge on a destination, nothing stored ──────────────────────────
+// ── Buds: converge on a destination, steps never written to the database ──────────────────────────
 
 const budsW, budsH = 44, 13
 
@@ -652,7 +667,7 @@ type budsDemo struct {
 	friends []bud
 	destX   int
 	destY   int
-	relayed int // location updates fanned out peer-to-peer
+	relayed int // location updates fanned out client to client
 	ticks   int
 }
 
@@ -682,7 +697,7 @@ func (b *budsDemo) key(k string) {
 		moved = false
 	}
 	if moved && !b.you.here {
-		b.relayed += len(b.friends) // your position goes to each bud, not to a table
+		b.relayed += len(b.friends) // your position goes to each bud; the step itself is not saved
 		b.you.here = b.arrived(b.you)
 	}
 }
@@ -744,7 +759,7 @@ func (b *budsDemo) everyoneHere() bool {
 
 func (m model) viewBudsDemo() string {
 	b := m.buds
-	t := themes[m.themeIndex]
+	t := m.theme()
 	grid := make([][]string, budsH)
 	for y := range grid {
 		grid[y] = make([]string, budsW)
@@ -767,7 +782,7 @@ func (m model) viewBudsDemo() string {
 	for _, r := range grid {
 		rows = append(rows, strings.Join(r, ""))
 	}
-	mapBox := m.newStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.dim).Render(strings.Join(rows, "\n"))
+	mapBox := m.newStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.rule).Render(strings.Join(rows, "\n"))
 
 	status := func(name string, p bud) string {
 		if p.here {
@@ -776,22 +791,38 @@ func (m model) viewBudsDemo() string {
 		d := abs(p.x-b.destX) + abs(p.y-b.destY)
 		return m.styles.dim.Render(fmt.Sprintf("· %s  %d blocks away", name, d))
 	}
-	side := []string{
-		m.styles.dim.Render("room ") + m.styles.name.Render("K7Q2XP") + m.styles.dim.Render(" · 3 buds"),
-		"",
-		status("you (@)", b.you),
-		status("asha (a)", b.friends[0]),
-		status("rohan (r)", b.friends[1]),
-		"",
-		m.styles.dim.Render("location updates relayed  ") + m.styles.body.Render(fmt.Sprint(b.relayed)),
-		m.styles.dim.Render("location rows in Postgres ") + m.styles.name.Render("0"),
-		"",
-		m.styles.dim.Render(m.wrapText("Positions fan out peer-to-peer over a private channel. The database only ever holds the room, its members and the destination.", 30)),
+	total := 1 + len(b.friends)
+	relayed := m.styles.dim.Render(pad("updates relayed", 24)) + m.styles.body.Render(fmt.Sprint(b.relayed))
+	saved := m.styles.dim.Render(pad("steps in Postgres", 24)) + m.styles.body.Render("0")
+	spots := m.styles.dim.Render(pad("last spots in Postgres", 24)) + m.styles.body.Render(fmt.Sprint(total))
+	people := []string{status("you (@)", b.you), status("asha (a)", b.friends[0]), status("rohan (r)", b.friends[1])}
+
+	head := m.header("Buds", "meet at the ★")
+	foot := m.hints("← ↑ → ↓", "walk", "r", "restart", "esc", "back")
+	const sideW = 30
+	if m.width > 0 && m.width < lipgloss.Width(mapBox)+3+sideW {
+		// Narrow: the essentials go under the map.
+		last := m.styles.dim.Render(m.wrapText(fmt.Sprintf("%d updates relayed. In Postgres: 0 steps, %d last spots", b.relayed, total), m.width))
+		if b.everyoneHere() {
+			last = m.styles.name.Render("Everyone's here.")
+		}
+		who := func(name string, p bud) string {
+			if p.here {
+				return m.styles.name.Render(name + " ✓")
+			}
+			return m.styles.dim.Render(fmt.Sprintf("%s %d away", name, abs(p.x-b.destX)+abs(p.y-b.destY)))
+		}
+		row := who("you", b.you) + "   " + who("asha", b.friends[0]) + "   " + who("rohan", b.friends[1])
+		return m.screen(head, mapBox+"\n"+row+"\n"+last, foot)
 	}
+	side := []string{m.styles.dim.Render("room ") + m.styles.name.Render("K7Q2XP") + m.styles.dim.Render(fmt.Sprintf(", %d buds", total)), ""}
+	side = append(side, people...)
+	side = append(side, "", relayed, saved, spots, "")
 	if b.everyoneHere() {
-		side = append(side, "", m.styles.name.Render("Everyone's here."))
+		side = append(side, m.styles.name.Render("Everyone's here."))
+	} else {
+		side = append(side, m.styles.dim.Render(m.wrapText("Postgres keeps one last-seen spot per person, for late joiners. The steps between are only relayed.", sideW)))
 	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, mapBox, "   ", strings.Join(side, "\n"))
-	return m.demoHeader("Buds", "meet at the ★") + body + "\n\n" +
-		m.styles.hint.Render("[← ↑ → ↓ / hjkl walk · r restart · esc back]")
+	return m.screen(head, body, foot)
 }

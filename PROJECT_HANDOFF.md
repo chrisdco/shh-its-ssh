@@ -79,7 +79,9 @@ Full detail in [`AGENTS.md`](./AGENTS.md). The essentials:
 | `main.go` | TUI: model/update/view, pages, boot, themes, Snake, the Markdown article reader, and the SSH server bootstrap (`main`). |
 | `cli.go` | Non-interactive surface: CLI commands, plaintext portfolio, generated downloadable assets (vCard/resume/card) + SFTP handler. Also the **shared content** (bio, `contacts`, `fullName`). |
 | `presence.go` | `hub` (presence + guestbook), `teaMiddleware`, `newModel`. |
-| `portrait.go` | Monochrome portrait renderer (photo / dither / ascii) from `assets/portrait.png`. |
+| `layout.go` | Shared page frame: canvas width, header, key hints, list windowing, color-profile detection. |
+| `sky.go` | Home header: ASCII name, stars, moon. |
+| `portrait.go` | Optional monochrome portrait (photo / dither / ascii) from `assets/portrait.png`; off by default. |
 | `console.go` | Claude Code–style console page (slash commands, completion, history). |
 | `demos.go` | Playable demos of VimTex, Incline and Buds (Creations → enter, or `/demo`). |
 | `card.go` | Contact card with a scannable QR code (`ssh host card`, `/card`, `card.txt`). |

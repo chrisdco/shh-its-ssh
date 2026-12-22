@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"math"
 	"math/rand"
 	"os"
 	"os/signal"
@@ -15,6 +14,8 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/glamour/ansi"
+	glamourstyles "github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/ssh"
 	"github.com/charmbracelet/wish"
@@ -43,44 +44,34 @@ const (
 
 // ── Themes ────────────────────────────────────────────────────────────────────
 type theme struct {
-	name            string
-	accent, fg, dim lipgloss.Color
+	name                  string
+	accent, fg, dim, rule lipgloss.Color
+	ansi                  lipgloss.Color // accent on 16-color terminals
 }
 
-// themes[0] is the default. The rest are unlocked via the hidden Konami code and
-// cycled with the "t" key (see the Easter eggs section).
+// themes[0] is the default; "t" cycles them. The dim and rule colors are exact
+// xterm-256 colors, so they look the same with and without truecolor. Dim text
+// keeps a contrast of about 5:1 on a dark background.
 var themes = []theme{
-	{"teal", "#4ec9b0", "#d4d4d4", "#6a737d"},
-	{"amber", "#e3b341", "#e6dcc8", "#8a7f6a"},
-	{"synthwave", "#ff6ac1", "#d7c6ff", "#7c6f9b"},
-	{"mono", "#c9d1d9", "#c9d1d9", "#586069"},
+	{"teal", "#4ec9b0", "#d4d4d4", "#5f8787", "#5f5f5f", "6"},
+	{"amber", "#e3b341", "#e6dcc8", "#87875f", "#5f5f5f", "3"},
+	{"synthwave", "#ff6ac1", "#d7c6ff", "#8787af", "#5f5f87", "5"},
+	{"mono", "#eeeeee", "#bcbcbc", "#8a8a8a", "#5f5f5f", "15"},
 }
 
 type styles struct {
-	name, title, body, dim, hint, selected lipgloss.Style
+	name, body, dim, rule lipgloss.Style
 }
 
 func makeStyles(r *lipgloss.Renderer, t theme) styles {
+	t = t.on(r.ColorProfile())
 	return styles{
-		name:     r.NewStyle().Foreground(t.accent).Bold(true),
-		title:    r.NewStyle().Foreground(t.accent).Underline(true),
-		body:     r.NewStyle().Foreground(t.fg),
-		dim:      r.NewStyle().Foreground(t.dim),
-		hint:     r.NewStyle().Foreground(t.dim),
-		selected: r.NewStyle().Foreground(t.accent).SetString("✦ "),
+		name: r.NewStyle().Foreground(t.accent).Bold(true),
+		body: r.NewStyle().Foreground(t.fg),
+		dim:  r.NewStyle().Foreground(t.dim),
+		rule: r.NewStyle().Foreground(t.rule),
 	}
 }
-
-// ── ASCII art ─────────────────────────────────────────────────────────────────
-// Paste your ASCII name art here (generated from https://patorjk.com/software/taag/)
-const asciiName = `
-      __       _
- ____/ /  ____(_)__
-/ __/ _ \/ __/ (_-<
-\__/_//_/_/ /_/___/
-`
-
-// The portrait is rendered from a photo at runtime — see portrait.go.
 
 // ── Model ─────────────────────────────────────────────────────────────────────
 type page int
@@ -124,7 +115,7 @@ type model struct {
 	// Theming + secret hunt.
 	renderer    *lipgloss.Renderer
 	themeIndex  int
-	portrait    portraitStyle // "p" cycles photo / dither / ascii
+	portrait    portraitStyle // off by default; "p" cycles the styles
 	foundSnake  bool
 	foundKonami bool
 
@@ -171,15 +162,6 @@ func publishedArticles() []article {
 		}
 	}
 	return out
-}
-
-func indexOf(items []string, want string) int {
-	for i, it := range items {
-		if it == want {
-			return i
-		}
-	}
-	return 0
 }
 
 // articles back the Reflections section. Set `body` to Markdown to publish a
@@ -256,7 +238,7 @@ reason, then press o to go offline and watch sets wait in the outbox.
 	},
 	{
 		title:   "Build notes: Buds",
-		summary: "Live maps for small groups, where locations are never written to the database.",
+		summary: "Live maps for small groups, where your steps are never written to the database.",
 		link:    "https://github.com/chrisdco/buds",
 		body: `# Build notes: Buds
 
@@ -266,13 +248,14 @@ in formation. It's built for about 2–10 people per room.
 
 ## The privacy boundary is the architecture
 
-**Location ticks are never written to the database.** They fan out client to
+**The steps along the way are never written to the database.** Location ticks fan out client to
 client over a private Supabase Realtime channel for each room. Postgres holds
 only:
 
 - rooms and membership,
 - destinations,
-- a low-frequency "last seen" snapshot, so late joiners aren't staring at an empty map.
+- one low-frequency "last seen" spot per person, overwritten each time, so late
+  joiners aren't staring at an empty map.
 
 ## An entirely free stack
 
@@ -289,7 +272,7 @@ the project twice a week.
 ## Try it here
 
 Creations → Buds → enter. Walk to the ★ with two friends. The relayed-updates
-counter climbs; the rows-in-Postgres counter doesn't move.
+counter climbs while Postgres keeps just one last-seen spot for each of you.
 `,
 	},
 }
@@ -299,7 +282,7 @@ counter climbs; the rows-in-Postgres counter doesn't move.
 const bootFrames = 26
 
 func initialModel() model {
-	return model{page: pageBoot, navIndex: indexOf(homeNav(), "Contacts")}
+	return model{page: pageBoot}
 }
 
 type tickMsg struct {
@@ -431,6 +414,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.themeIndex = (m.themeIndex + 1) % len(themes)
 			if m.renderer != nil {
 				m.styles = makeStyles(m.renderer, themes[m.themeIndex])
+			}
+			if m.page == pageArticle && m.articleOpen != nil { // recolor the open article
+				off := m.viewport.YOffset
+				m = m.openArticle(*m.articleOpen)
+				m.viewport.SetYOffset(off)
 			}
 			return m, nil
 		}
@@ -620,6 +608,11 @@ func (m model) View() string {
 			m.width, m.height))
 	}
 
+	return m.place(m.canvas().viewPage())
+}
+
+// viewPage draws the current page at the canvas width, from column 0.
+func (m model) viewPage() string {
 	switch m.page {
 	case pageBoot:
 		return m.viewBoot()
@@ -637,7 +630,7 @@ func (m model) View() string {
 		if m.snake == nil {
 			return ""
 		}
-		return m.snake.render(m.styles)
+		return m.viewSnake()
 	case pageSecret:
 		return m.viewSecret()
 	case pageGuestbook:
@@ -651,151 +644,115 @@ func (m model) View() string {
 }
 
 func (m model) viewGuestbook() string {
-	out := m.styles.title.Render("Guestbook") + "\n" + m.styles.dim.Render("──────────────") + "\n\n"
-	out += m.styles.name.Render("● ") + m.styles.body.Render(presenceLine(m.presence.count))
-	if m.presence.visits > 0 {
-		out += m.styles.dim.Render(fmt.Sprintf("   ·   %d visits all-time", m.presence.visits))
+	status := m.styles.name.Render("● ") + m.styles.body.Render(presenceLine(m.presence.count))
+	if v := m.presence.visits; v > 0 {
+		noun := "visits"
+		if v == 1 {
+			noun = "visit"
+		}
+		status += m.styles.dim.Render(fmt.Sprintf(", %d %s all-time", v, noun))
 	}
-	out += "\n\n"
+	head := m.header("Guestbook", "a shared wall, live") + status + "\n\n"
+
+	// The prompt: a placeholder until there's a draft, then the draft's tail so
+	// the cursor never runs off the edge.
+	prompt := m.styles.name.Render("› ")
+	switch {
+	case m.input == "":
+		prompt += m.styles.name.Render("▌") + m.styles.dim.Render(" leave a mark, up to "+fmt.Sprint(maxGuestLen)+" characters")
+	default:
+		draft := []rune(m.input)
+		for lipgloss.Width(string(draft)) > m.prose()-4 {
+			draft = draft[1:]
+		}
+		prompt += m.styles.body.Render(string(draft)) + m.styles.name.Render("▌")
+	}
+	foot := prompt + "\n"
+	switch {
+	case m.gbNote != "":
+		foot += m.styles.dim.Render("  " + m.gbNote)
+	case m.input == "":
+		foot += m.styles.dim.Render("  signing as " + m.guestName)
+	default:
+		foot += m.styles.dim.Render(fmt.Sprintf("  signing as %s, %d/%d", m.guestName, len([]rune(m.input)), maxGuestLen))
+	}
+	esc := "back"
+	if m.input != "" {
+		esc = "clear"
+	}
+	foot += "\n\n" + m.hints("enter", "post", "esc", esc)
 
 	if len(m.presence.entries) == 0 {
-		out += m.styles.dim.Render("No marks yet — be the first.") + "\n"
-	} else {
-		entries := m.presence.entries
-		if len(entries) > 8 {
-			entries = entries[len(entries)-8:]
-		}
-		for _, e := range entries {
-			out += m.styles.name.Render(e.name) + m.styles.dim.Render(": ") + m.styles.body.Render(e.text) + "\n"
-		}
+		return m.screen(head, m.styles.body.Render("The wall is empty.")+"\n"+
+			m.styles.dim.Render("Say hello and leave the first mark."), foot)
 	}
 
-	out += "\n" + m.styles.dim.Render("leave a mark ") + m.styles.body.Render("› "+m.input) + m.styles.name.Render("▌") + "\n"
-	if m.gbNote != "" {
-		out += m.styles.dim.Render(m.gbNote) + "\n"
+	// Newest at the bottom, as many whole marks as fit.
+	room := 16
+	if m.height > 0 {
+		room = max(2, m.height-strings.Count(head, "\n")-lipgloss.Height(foot)-2)
 	}
-	out += "\n" + m.styles.hint.Render("[type · enter to post · esc back]")
-	return "\n" + out
+	entries := m.presence.entries
+	var lines []string
+	shown := 0
+	for i := len(entries) - 1; i >= 0; i-- {
+		mark := m.guestMark(entries[i])
+		if len(lines)+len(mark) > room {
+			break
+		}
+		lines = append(mark, lines...)
+		shown++
+	}
+	if hidden := len(entries) - shown; hidden > 0 {
+		lines = append([]string{m.styles.dim.Render(fmt.Sprintf("%d earlier", hidden))}, lines...)
+	}
+	return m.screen(head, strings.Join(lines, "\n"), foot)
+}
+
+// guestMark lays out one guestbook entry: the name, then the text wrapped in a
+// hanging column.
+func (m model) guestMark(e guestEntry) []string {
+	const nameW = 14
+	name := truncate(e.name, nameW)
+	var lines []string
+	for i, l := range strings.Split(m.wrapText(e.text, m.prose()-nameW-2), "\n") {
+		label := strings.Repeat(" ", nameW)
+		if i == 0 {
+			label = pad(name, nameW)
+		}
+		lines = append(lines, m.styles.name.Render(label)+"  "+m.styles.body.Render(l))
+	}
+	return lines
 }
 
 // ── Views ─────────────────────────────────────────────────────────────────────
-func (m model) renderAnimatedName() string {
-	lines := strings.Split(strings.Trim(asciiName, "\n"), "\n")
-	if len(lines) == 0 {
-		return ""
-	}
-
-	// Get max width
-	nameWidth := 0
-	for _, l := range lines {
-		if len(l) > nameWidth {
-			nameWidth = len(l)
-		}
-	}
-
-	// Reduce space as requested: margins are tighter
-	marginX := 4
-	marginY := 2
-	canvasH := len(lines) + 2*marginY
-	canvasW := nameWidth + 2*marginX
-	grid := make([][]string, canvasH)
-	for i := range grid {
-		grid[i] = make([]string, canvasW)
-		for j := range grid[i] {
-			grid[i][j] = " "
-		}
-	}
-
-	sparkles := []string{"✦", "✧", "⋆", "✧", "+", ".", "*"}
-
-	// Shifting density: sinusoidally oscillate the "target" center
-	centerX := float64(canvasW)/2.0 + math.Sin(float64(m.frame)*0.05)*float64(canvasW)*0.4
-	centerY := float64(canvasH)/2.0 + math.Cos(float64(m.frame)*0.07)*float64(canvasH)*0.4
-
-	// More sparkles
-	numSparkles := 7
-	for i := 0; i < numSparkles; i++ {
-		// Deterministic but diverse seed
-		t := m.frame / 5 // Sparkle positions shift slowly
-		seed := int64(m.frame/3 + i*777)
-
-		// Use a simple distribution: start with a base random pos
-		// and pull it slightly towards the shifting center
-		baseX := float64((seed * 43) % int64(canvasW))
-		baseY := float64((seed * 37) % int64(canvasH))
-
-		// Attraction to shifting center (0.3 factor for "random but biased" look)
-		posX := baseX*0.7 + centerX*0.3
-		posY := baseY*0.7 + centerY*0.3
-
-		x := int(posX)
-		y := int(posY)
-
-		// Clip to canvas
-		if x < 0 {
-			x = 0
-		} else if x >= canvasW {
-			x = canvasW - 1
-		}
-		if y < 0 {
-			y = 0
-		} else if y >= canvasH {
-			y = canvasH - 1
-		}
-
-		// Twinkle effect: only show if "phase" allows (prevents static clumps)
-		phase := (int(seed) + m.frame) % 15
-		if phase < 10 {
-			// Don't place on the name's non-empty characters
-			artX := x - marginX
-			artY := y - marginY
-			isName := false
-			if artY >= 0 && artY < len(lines) && artX >= 0 && artX < len(lines[artY]) {
-				if lines[artY][artX] != ' ' {
-					isName = true
-				}
-			}
-
-			if !isName {
-				char := sparkles[(i+t)%len(sparkles)]
-				grid[y][x] = m.styles.body.Render(char)
-			}
-		}
-	}
-
-	// Place the Name on top
-	for y, line := range lines {
-		for x, char := range line {
-			if char != ' ' {
-				grid[y+marginY][x+marginX] = m.styles.name.Render(string(char))
-			}
-		}
-	}
-
-	var result strings.Builder
-	for y := range grid {
-		for x := range grid[y] {
-			result.WriteString(grid[y][x])
-		}
-		result.WriteString("\n")
-	}
-
-	return result.String()
-}
-
 func (m model) renderLink(text, url string) string {
 	return fmt.Sprintf("\x1b]8;;%s\x1b\\%s\x1b]8;;\x1b\\", url, text)
 }
 
 func (m model) wrapText(text string, width int) string {
-	words := strings.Fields(strings.TrimSpace(text))
-	if len(words) == 0 {
-		return ""
-	}
 	var res strings.Builder
 	curr := 0
-	for _, w := range words {
-		if curr+len(w)+1 > width && curr != 0 {
+	for _, w := range strings.Fields(text) {
+		// Break words that could never fit (long URLs, a held-down key).
+		for lipgloss.Width(w) > width {
+			if curr > 0 {
+				res.WriteString("\n")
+				curr = 0
+			}
+			rs := []rune(w)
+			n := len(rs)
+			for n > 1 && lipgloss.Width(string(rs[:n])) > width {
+				n--
+			}
+			res.WriteString(string(rs[:n]))
+			w = string(rs[n:])
+			curr = width
+		}
+		if w == "" {
+			continue
+		}
+		if curr > 0 && curr+1+lipgloss.Width(w) > width {
 			res.WriteString("\n")
 			curr = 0
 		}
@@ -804,7 +761,7 @@ func (m model) wrapText(text string, width int) string {
 			curr++
 		}
 		res.WriteString(w)
-		curr += len(w)
+		curr += lipgloss.Width(w)
 	}
 	return res.String()
 }
@@ -821,59 +778,76 @@ func (m model) viewBoot() string {
 	b.WriteString("\n\n")
 	for i, l := range lines {
 		if i <= shown {
-			b.WriteString("  " + l + "\n")
+			b.WriteString(l + "\n")
 		}
 	}
 	if shown >= len(lines) {
-		b.WriteString("\n  " + m.styles.hint.Render("press any key…"))
+		b.WriteString("\n" + m.styles.dim.Render("press any key…"))
 	}
 	return b.String()
 }
 
 func (m model) viewHome() string {
-	// Limit width of bio text to avoid stretching
-	maxWidth := 55
-	if m.width > 0 && m.width-4 < maxWidth {
-		maxWidth = m.width - 4
+	w := m.prose()
+	lead := m.styles.body.Render(m.wrapText(bioLead, w))
+	work := m.styles.body.Render(m.wrapText(bioWork, w))
+	more := m.styles.dim.Render(m.wrapText(bioEdu+" "+bioFocus, w))
+	nav := m.homeTabs()
+	if m.presence.count > 1 {
+		nav += "\n\n" + m.styles.name.Render("● ") + m.styles.dim.Render(fmt.Sprintf("%d exploring now", m.presence.count))
+	}
+	hint := m.hints("← →", "move", "enter", "open", "/", "console", "t", "theme", "q", "quit")
+
+	// Short windows keep the name, the first line and the tabs, and give up the
+	// rest of the bio from the bottom.
+	sky := m.renderSky()
+	bio := []string{lead, work, more}
+	compose := func() string {
+		return sky + "\n\n" + strings.Join(append(append([]string(nil), bio...), nav), "\n\n")
+	}
+	content := compose()
+	for m.height > 0 && len(bio) > 1 && lipgloss.Height(content)+1+lipgloss.Height(hint) > m.height {
+		bio = bio[:len(bio)-1]
+		content = compose()
 	}
 
-	name := m.renderAnimatedName()
-	bio1 := m.styles.body.Render(m.wrapText(bioLead, maxWidth))
-	bio2 := m.styles.body.Render("\n" + m.wrapText(bioWork, maxWidth))
-	bio3 := m.styles.dim.Render(m.wrapText(bioEdu, maxWidth))
-	bio4 := m.styles.dim.Render("\n" + m.wrapText(bioFocus, maxWidth))
-	bio5 := m.styles.dim.Render("Explore the directories below ↓")
-
-	nav := ""
-	for i, item := range homeNav() {
-		if i == m.navIndex {
-			nav += m.styles.selected.String() + m.styles.name.Render(item) + "   "
-		} else {
-			nav += "  " + m.styles.body.Render(item) + "   "
+	// The optional portrait sits under the sky, never beside it: the stars
+	// redraw as they twinkle, and the (byte-heavy) photo should be sent once.
+	if m.portrait != portraitOff {
+		text := strings.Join(append(append([]string(nil), bio...), nav), "\n\n")
+		if rows := m.portraitRows(skyRows, lipgloss.Width(text)); rows > 0 {
+			photo := renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg)))
+			content = sky + "\n\n" + lipgloss.JoinHorizontal(lipgloss.Top, text, "   ", photo)
 		}
 	}
+	return content + "\n\n" + hint
+}
 
-	cols := []string{bio1, bio2, bio3, bio4, bio5, "\n" + nav}
-	if m.presence.count > 1 {
-		cols = append(cols, m.styles.dim.Render(fmt.Sprintf("● %d exploring now", m.presence.count)))
+// homeTabs lays out the sections on one line, or two when the window is narrow.
+func (m model) homeTabs() string {
+	nav := homeNav()
+	gap, total := 3, 0
+	for _, item := range nav {
+		total += 2 + len(item)
 	}
-	bio := lipgloss.JoinVertical(lipgloss.Left, cols...)
-	hint := m.styles.hint.Render("\n[← → / tab · enter to open · / console · p portrait · t theme · q quit]")
-
-	// The animated name is a header of its own: it redraws every tick, and
-	// keeping the portrait off those lines means the (byte-heavy) photo is
-	// sent once instead of 10× a second.
-	if rows := m.portraitRows(lipgloss.Height(name), lipgloss.Width(bio)); rows > 0 {
-		left := renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg)))
-		gutter := lipgloss.Width(left) + 3
-		// Indent the name over the bio column so "chris / is a software
-		// engineer…" reads as one sentence.
-		header := lipgloss.NewStyle().PaddingLeft(gutter - 4).Render(name)
-		content := lipgloss.JoinHorizontal(lipgloss.Top, left, "   ", bio)
-		return lipgloss.JoinVertical(lipgloss.Left, header, content, hint)
+	if m.width > 0 && total+gap*(len(nav)-1) > m.width {
+		gap = 0
 	}
-	// Narrow or short terminals: drop the portrait and stack the content.
-	return lipgloss.JoinVertical(lipgloss.Left, "\n"+name, bio, hint)
+	var b strings.Builder
+	col := 0
+	for i, item := range nav {
+		if m.width > 0 && col > 0 && col+gap+2+len(item) > m.width {
+			b.WriteString("\n")
+			col = 0
+		}
+		if col > 0 {
+			b.WriteString(strings.Repeat(" ", gap))
+			col += gap
+		}
+		b.WriteString(m.marker(i == m.navIndex) + m.item(item, i == m.navIndex))
+		col += 2 + len(item)
+	}
+	return b.String()
 }
 
 // portraitRows sizes the portrait to the space left beside the bio, or returns
@@ -882,13 +856,13 @@ func (m model) portraitRows(headerH, bioW int) int {
 	if m.width == 0 || m.height == 0 {
 		return 0
 	}
-	rows := m.height - headerH - 4 // hint + breathing room
+	rows := m.height - headerH - 3 // gaps + hint
 	if rows > 24 {
 		rows = 24
 	}
 	// Shrink to fit the width (portrait + gutter + bio).
 	for rows >= 12 {
-		if c, _ := portraitSize(rows); c+3+bioW <= m.width-2 {
+		if c, _ := portraitSize(rows); c+3+bioW <= m.width {
 			return rows
 		}
 		rows--
@@ -904,74 +878,100 @@ func (m model) colorProfile() termenv.Profile {
 }
 
 func (m model) viewReflections() string {
-	out := m.styles.title.Render("Reflections") + "\n" + m.styles.dim.Render("──────────────") + "\n\n"
-	out += m.styles.dim.Render("technology") + "\n"
+	var body strings.Builder
 	for i, a := range publishedArticles() {
-		prefix := "    "
-		title := m.styles.body.Render(a.title)
-		if i == m.reflIndex {
-			prefix = m.styles.selected.String()
-			title = m.styles.name.Render(a.title)
+		body.WriteString(m.marker(i == m.reflIndex) + m.item(a.title, i == m.reflIndex) + "\n")
+		for _, l := range strings.Split(m.wrapText(a.summary, m.prose()-2), "\n") {
+			body.WriteString("  " + m.styles.dim.Render(l) + "\n")
 		}
-		out += prefix + title + "\n"
+		body.WriteString("\n")
 	}
-	out += "\n" + m.styles.hint.Render("[↑ ↓ to select · enter to open · esc back]")
-	return "\n" + out
+	return m.screen(m.header("Reflections", "how the projects were built"), body.String(),
+		m.hints("↑ ↓", "select", "enter", "read", "esc", "back"))
 }
 
 func (m model) viewContacts() string {
-	out := m.styles.title.Render("Contacts") + "\n" + m.styles.dim.Render("──────────────") + "\n\n"
+	var body strings.Builder
 	for _, c := range contacts {
-		clickableLink := m.renderLink(m.styles.body.Render(c.display), c.url)
-		out += m.styles.name.Render(c.short+" ") + "  " + clickableLink + "\n\n"
+		body.WriteString(m.styles.dim.Render(pad(c.name, 12)) + m.renderLink(m.styles.body.Render(c.display), c.url) + "\n")
 	}
-	out += m.styles.hint.Render("[esc] back")
-	return "\n" + out
+	body.WriteString("\n" + m.styles.dim.Render(m.wrapText("From your own shell, `ssh <host> card` prints a QR code. Scan it to save my email and website to your phone.", m.prose())))
+	return m.screen(m.header("Contacts", "where to find me"), body.String(), m.hints("esc", "back"))
 }
 
 func (m model) viewCreations() string {
-	out := m.styles.title.Render("Creations") + "\n" + m.styles.dim.Render("──────────────") + "\n\n"
-	maxWidth := clamp(m.width-6, 30, 72)
-	for i, c := range creations {
-		prefix, name := "    ", m.styles.body.Render(c.name)
-		if i == m.createIndex {
-			prefix, name = m.styles.selected.String(), m.styles.name.Render(c.name)
-		}
-		tag := ""
-		if c.demo != demoNone {
-			tag = m.styles.name.Render("  ▶ play")
-		}
-		out += prefix + name + m.styles.dim.Render("  "+c.tech) + tag + "\n"
+	head := m.header("Creations", "things I've built")
+	keys := []string{"↑ ↓", "browse"}
+	if m.createIndex < len(creations) && creations[m.createIndex].demo != demoNone {
+		keys = append(keys, "enter", "play the demo")
 	}
+	foot := m.hints(append(keys, "esc", "back")...)
+
+	// The detail block is as tall as the longest summary, so nothing below the
+	// list moves while browsing.
+	w := m.prose()
+	detailH := 0
+	for _, c := range creations {
+		detailH = max(detailH, lipgloss.Height(m.wrapText(c.summary, w)))
+	}
+	var detail string
 	if m.createIndex < len(creations) {
 		c := creations[m.createIndex]
-		out += "\n" + m.styles.body.Render(m.wrapText(c.summary, maxWidth)) + "\n"
-		out += m.renderLink(m.styles.dim.Render(strings.TrimPrefix(c.url, "https://")), c.url) + "\n"
+		detail = m.styles.body.Render(m.wrapText(c.summary, w)) + "\n" +
+			m.renderLink(m.styles.dim.Render(strings.TrimPrefix(c.url, "https://")), c.url)
 	}
-	if recent := recentRepos(); len(recent) > 0 {
-		out += "\n" + m.styles.dim.Render("recently pushed: "+strings.Join(recent, " · ")) + "\n"
+	detailH++ // the link
+	detail += strings.Repeat("\n", max(0, detailH-lipgloss.Height(detail)))
+
+	recent := ""
+	if r := recentRepos(); len(r) > 0 {
+		recent = "\n\n" + m.styles.dim.Render(truncate("recently pushed: "+strings.Join(r, ", "), w))
 	}
-	hint := "[↑ ↓ to browse · esc back]"
-	if m.createIndex < len(creations) && creations[m.createIndex].demo != demoNone {
-		hint = "[↑ ↓ to browse · enter to play the demo · esc back]"
+
+	// Whatever height is left goes to the list, which scrolls with the cursor.
+	rows := len(creations)
+	if m.height > 0 {
+		fixed := strings.Count(head, "\n") + 1 + detailH + 1 + lipgloss.Height(foot)
+		if m.height-fixed-2 < rows {
+			recent = ""
+		}
+		rows = min(rows, max(3, m.height-fixed))
 	}
-	out += "\n" + m.styles.hint.Render(hint)
-	return "\n" + out
+	const nameW = 22
+	techW := clamp(m.width-2-nameW-6, 12, 36)
+	from, to := window(len(creations), m.createIndex, rows)
+	var list strings.Builder
+	for i := from; i < to; i++ {
+		c := creations[i]
+		tech := pad(fitList(c.tech, techW-2), techW)
+		row := m.marker(i == m.createIndex) + m.item(pad(c.name, nameW), i == m.createIndex)
+		// Edge rows say when there's more to scroll to.
+		switch {
+		case i == from && from > 0:
+			row += m.styles.dim.Render("↑ more")
+		case i == to-1 && to < len(creations):
+			row += m.styles.dim.Render("↓ more")
+		case c.demo != demoNone:
+			row += m.styles.dim.Render(tech) + m.styles.name.Render("▸ play")
+		default:
+			row += m.styles.dim.Render(strings.TrimRight(tech, " "))
+		}
+		list.WriteString(row + "\n")
+	}
+	return m.screen(head, list.String()+"\n"+detail+recent, foot)
 }
 
 // openArticle renders an article's Markdown into a scrollable viewport sized to
 // the terminal.
 func (m model) openArticle(a article) model {
-	w := m.width - 4
-	if w < 20 {
-		w = 20
+	c := m.canvas()
+	vp := viewport.New(max(c.width, 20), max(m.height-7, 5))
+	body := articleMarkdown(a)
+	// The page header already shows the title.
+	if first, rest, ok := strings.Cut(body, "\n"); ok && strings.HasPrefix(first, "# ") {
+		body = strings.TrimLeft(rest, "\n")
 	}
-	h := m.height - 6
-	if h < 5 {
-		h = 5
-	}
-	vp := viewport.New(w, h)
-	vp.SetContent(renderMarkdown(articleMarkdown(a), w))
+	vp.SetContent(strings.Trim(renderMarkdown(body, c.prose(), m.theme(), m.colorProfile()), "\n"))
 	m.viewport = vp
 	m.articleOpen = &a
 	m.page = pageArticle
@@ -1005,9 +1005,10 @@ func articleMarkdown(a article) string {
 
 // renderMarkdown turns Markdown into styled terminal output, wrapped to width.
 // On any failure it falls back to the raw Markdown.
-func renderMarkdown(md string, width int) string {
+func renderMarkdown(md string, width int, t theme, p termenv.Profile) string {
 	r, err := glamour.NewTermRenderer(
-		glamour.WithStandardStyle("dark"),
+		glamour.WithStyles(articleStyle(t)),
+		glamour.WithColorProfile(p),
 		glamour.WithWordWrap(width),
 	)
 	if err != nil {
@@ -1020,14 +1021,33 @@ func renderMarkdown(md string, width int) string {
 	return out
 }
 
+// articleStyle is glamour's dark style in the theme's own colors, without the
+// filled title bar and heading marks.
+func articleStyle(t theme) ansi.StyleConfig {
+	str := func(c lipgloss.Color) *string { s := string(c); return &s }
+	yes, none := true, uint(0)
+	s := glamourstyles.DarkStyleConfig
+	s.Document.Margin = &none
+	s.Document.Color = str(t.fg)
+	s.Heading.Color = str(t.accent)
+	s.H1 = ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: str(t.accent), Bold: &yes}}
+	s.H2 = ansi.StyleBlock{}
+	s.H3 = ansi.StyleBlock{}
+	s.BlockQuote.Color = str(t.dim)
+	s.HorizontalRule.Color = str(t.rule)
+	s.Link = ansi.StylePrimitive{Color: str(t.dim), Underline: &yes}
+	s.LinkText = ansi.StylePrimitive{Color: str(t.accent)}
+	s.Code = ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: str(t.accent)}}
+	return s
+}
+
 func (m model) viewArticle() string {
 	if m.articleOpen == nil {
 		return ""
 	}
-	header := m.styles.title.Render("Reflections") + m.styles.dim.Render("  ·  "+m.articleOpen.title) + "\n"
-	footer := m.styles.hint.Render("[↑ ↓ / pgup pgdn to scroll · esc back]") +
+	foot := m.hints("↑ ↓", "scroll", "space", "page down", "esc", "back") +
 		m.styles.dim.Render(fmt.Sprintf("   %.0f%%", m.viewport.ScrollPercent()*100))
-	return "\n" + header + m.viewport.View() + "\n" + footer
+	return m.header(m.articleOpen.title, "Reflections") + m.viewport.View() + "\n\n" + foot
 }
 
 const totalSecrets = 2
@@ -1051,14 +1071,12 @@ func mark(found bool) string {
 }
 
 func (m model) viewSecret() string {
-	out := m.styles.title.Render("✦ secret unlocked ✦") + "\n" + m.styles.dim.Render("──────────────") + "\n\n"
-	out += m.styles.body.Render("You entered the Konami code. Nicely done.") + "\n\n"
-	out += m.styles.name.Render(fmt.Sprintf("secrets found: %d/%d", m.secretsFound(), totalSecrets)) + "\n"
-	out += m.styles.dim.Render(fmt.Sprintf("  %s konami   %s snake (type it on the home screen)",
+	body := m.styles.body.Render("You entered the Konami code. Nicely done.") + "\n\n"
+	body += m.styles.name.Render(fmt.Sprintf("secrets found: %d/%d", m.secretsFound(), totalSecrets)) + "\n"
+	body += m.styles.dim.Render(fmt.Sprintf("%s konami   %s snake (type it on the home screen)",
 		mark(m.foundKonami), mark(m.foundSnake))) + "\n\n"
-	out += m.styles.dim.Render("Curiosity is the best debugger.") + "\n\n"
-	out += m.styles.hint.Render("[esc] back")
-	return "\n" + out
+	body += m.styles.dim.Render("Curiosity is the best debugger.")
+	return m.screen(m.header("✦ secret unlocked ✦", ""), body, m.hints("esc", "back"))
 }
 
 // ── Easter eggs ───────────────────────────────────────────────────────────────
@@ -1198,7 +1216,8 @@ func (s *snakeState) step() {
 	}
 }
 
-func (s *snakeState) render(st styles) string {
+func (m model) viewSnake() string {
+	s, st := m.snake, m.styles
 	grid := make([][]rune, s.h)
 	for y := range grid {
 		grid[y] = make([]rune, s.w)
@@ -1216,18 +1235,18 @@ func (s *snakeState) render(st styles) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(st.title.Render("snake") + "  " + st.dim.Render(fmt.Sprintf("score %d", s.score)) + "\n")
+	b.WriteString("\n" + st.name.Render("Snake") + st.dim.Render(fmt.Sprintf("  score %d", s.score)) + "\n")
 	b.WriteString(st.dim.Render("┌"+strings.Repeat("─", s.w)+"┐") + "\n")
 	for y := range grid {
 		b.WriteString(st.dim.Render("│") + st.name.Render(string(grid[y])) + st.dim.Render("│") + "\n")
 	}
 	b.WriteString(st.dim.Render("└"+strings.Repeat("─", s.w)+"┘") + "\n")
 	if s.dead {
-		b.WriteString("\n" + st.name.Render("game over") + st.dim.Render(fmt.Sprintf("  ·  final score %d  ·  [r] restart  ·  [esc] back", s.score)))
+		b.WriteString("\n" + st.name.Render("game over") + "  " + m.hints("r", "restart", "esc", "back"))
 	} else {
-		b.WriteString("\n" + st.hint.Render("[← ↑ → ↓ / hjkl] move  ·  [esc] back  ·  [q] quit"))
+		b.WriteString("\n" + m.hints("← ↑ → ↓", "move", "esc", "back", "q", "quit"))
 	}
-	return "\n" + b.String()
+	return b.String()
 }
 
 // ── Connection-aware greeting ─────────────────────────────────────────────────
@@ -1242,10 +1261,8 @@ func greetWord(t time.Time) string {
 		return "Good morning"
 	case h < 17:
 		return "Good afternoon"
-	case h < 21:
-		return "Good evening"
 	default:
-		return "Good night"
+		return "Good evening"
 	}
 }
 

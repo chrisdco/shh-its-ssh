@@ -123,7 +123,7 @@ func TestReflectionsHiddenUntilPublished(t *testing.T) {
 func TestHomeNavByName(t *testing.T) {
 	m := testModel()
 	m.page = pageHome
-	m.navIndex = indexOf(homeNav(), "Creations")
+	m.navIndex = 0
 	m = press(m, tea.KeyEnter)
 	if m.page != pageCreations {
 		t.Fatal("enter on Creations should open it")

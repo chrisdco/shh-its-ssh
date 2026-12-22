@@ -30,17 +30,17 @@ const (
 )
 
 type contact struct {
-	short, name, display, url string
+	name, display, url string
 }
 
 // Ordered by what a recruiter or collaborator reaches for first.
 var contacts = []contact{
-	{"EM", "Email", email, "mailto:" + email},
-	{"LI", "LinkedIn", "linkedin.com/in/chrisdco", "https://www.linkedin.com/in/chrisdco/"},
-	{"GH", "GitHub", "github.com/chrisdco", "https://github.com/chrisdco"},
-	{"WW", "Website", "chrisdco.vercel.app", "https://chrisdco.vercel.app"},
-	{"X ", "X", "x.com/chrisdcodes", "https://x.com/chrisdcodes"},
-	{"IG", "Instagram", "instagram.com/chrisdcosta777", "https://instagram.com/chrisdcosta777"},
+	{"Email", email, "mailto:" + email},
+	{"LinkedIn", "linkedin.com/in/chrisdco", "https://www.linkedin.com/in/chrisdco/"},
+	{"GitHub", "github.com/chrisdco", "https://github.com/chrisdco"},
+	{"Website", "chrisdco.vercel.app", "https://chrisdco.vercel.app"},
+	{"X", "x.com/chrisdcodes", "https://x.com/chrisdcodes"},
+	{"Instagram", "instagram.com/chrisdcosta777", "https://instagram.com/chrisdcosta777"},
 }
 
 const (
@@ -59,8 +59,8 @@ type creation struct {
 var creations = []creation{
 	{"VimTex", "Next.js · Yjs · Durable Objects", "Realtime collaborative LaTeX editor with Vim keybindings, live KaTeX preview, and an AI assistant that edits the shared document. One SQLite-backed Durable Object per room owns the document, access and expiry.", "https://github.com/chrisdco/VimTex", demoVimTex},
 	{"Incline", "React Native · SQLite · Supabase", "Offline-first strength training app. On-device SQLite is the source of truth; an outbox syncs to Postgres under row-level security, and a local coach suggests the next weight and reps with a reason for each.", "https://github.com/chrisdco/incline", demoIncline},
-	{"Buds", "React Native · Supabase · MapLibre", "Live maps for small groups: share a room code and watch everyone move. Location updates fan out peer-to-peer and never touch the database.", "https://github.com/chrisdco/buds", demoBuds},
-	{"shh-its-ssh", "Go · Wish · Bubble Tea", "This portfolio, served over SSH — live presence, a shared guestbook, playable demos, and a photo rendered in text.", repoURL, demoNone},
+	{"Buds", "React Native · Supabase · MapLibre", "Live maps for small groups: share a room code and watch everyone move. Location updates go client to client over a private channel; the database keeps one last-seen spot per person for late joiners, never the route.", "https://github.com/chrisdco/buds", demoBuds},
+	{"shh-its-ssh", "Go · Wish · Bubble Tea", "This portfolio, served over SSH: live presence, a shared guestbook, playable demos, and files you can grab with scp.", repoURL, demoNone},
 	{"Smart Structuring", "Next.js · FastAPI · Gemini", "Team project turning unstructured documents and images into clean, structured data feeding Informatica IDMC pipelines.", "https://smart-structuring.vercel.app/", demoNone},
 	{"gate", "Java · Spring Boot · Redis", "API gateway with JWT auth, Redis rate limiting, caching, idempotency keys, and graceful degradation.", "https://github.com/chrisdco/gate", demoNone},
 	{"mint", "JavaScript · CRDT", "Logoot-inspired sequence CRDT playground: two clients editing offline, converging on sync. Zero dependencies.", "https://github.com/chrisdco/mint", demoNone},
@@ -96,11 +96,9 @@ func vCard() string {
 func resumeText() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s — Software Engineer\n%s\n\n", fullName, strings.Repeat("=", 40))
-	fmt.Fprintf(&b, "Chris %s\n%s\n\n", bioLead, bioWork)
-	fmt.Fprintf(&b, "%s\n%s\n\n", bioEdu, bioFocus)
-	b.WriteString("Links\n")
+	b.WriteString(bioText() + "\nLinks\n")
 	for _, c := range contacts {
-		fmt.Fprintf(&b, "  %-10s %s\n", c.name, c.url)
+		fmt.Fprintf(&b, "  %-10s %s\n", c.name, c.plainURL())
 	}
 	b.WriteString("\n(Fetched over SSH.)\n")
 	return b.String()
@@ -145,13 +143,28 @@ func buildAssetFS() fs.FS {
 // ── Non-interactive text surfaces (`ssh host <cmd>` and pipes) ─────────────────
 
 func aboutText() string {
-	return fmt.Sprintf("%s\n\nChris %s\n%s\n\n%s\n%s\n", fullName, bioLead, bioWork, bioEdu, bioFocus)
+	return fullName + "\n\n" + bioText()
 }
+
+// plainWidth wraps the non-interactive output, which can't know the window size.
+const plainWidth = 76
+
+// bioText is the bio as wrapped paragraphs.
+func bioText() string {
+	var b strings.Builder
+	for _, p := range []string{"Chris " + bioLead, bioWork, bioEdu + " " + bioFocus} {
+		b.WriteString(model{}.wrapText(p, plainWidth) + "\n\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// plainURL is the link as text: an email address reads better without mailto:.
+func (c contact) plainURL() string { return strings.TrimPrefix(c.url, "mailto:") }
 
 func linksText() string {
 	var b strings.Builder
 	for _, c := range contacts {
-		fmt.Fprintf(&b, "%-10s %s\n", c.name, c.url)
+		fmt.Fprintf(&b, "%-10s %s\n", c.name, c.plainURL())
 	}
 	return b.String()
 }
@@ -159,7 +172,8 @@ func linksText() string {
 func projectsText() string {
 	var b strings.Builder
 	for _, c := range creations {
-		fmt.Fprintf(&b, "%s  (%s)\n  %s\n  %s\n\n", c.name, c.tech, c.summary, c.url)
+		summary := strings.ReplaceAll(model{}.wrapText(c.summary, plainWidth-2), "\n", "\n  ")
+		fmt.Fprintf(&b, "%s  (%s)\n  %s\n  %s\n\n", c.name, c.tech, summary, c.url)
 	}
 	return b.String()
 }
@@ -198,6 +212,9 @@ func helpText() string {
 		"  scp <host>:resume.txt .   the resume as a text file",
 		"  scp <host>:card.txt .     the business card + QR code",
 		"  sftp <host>               browse and grab any of the above",
+		"",
+		"If you connect on a custom port, add -p <port> to ssh, or -P <port> to",
+		"scp and sftp.",
 		"",
 	}, "\n")
 }

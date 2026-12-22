@@ -73,6 +73,10 @@ func TestPortraitDegradesWithoutColor(t *testing.T) {
 
 func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
 	m := testModel() // 120x40
+	if strings.ContainsAny(m.viewHome(), "⠁⠂⠄⡀⢀⣿") {
+		t.Fatal("the portrait should be off by default")
+	}
+	m.portrait = portraitPhoto
 	if !strings.ContainsAny(m.viewHome(), "⠁⠂⠄⡀⢀⣿") {
 		t.Fatal("expected portrait on a 120x40 terminal")
 	}
@@ -83,7 +87,7 @@ func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
 	// Nothing on screen may exceed the terminal.
 	for _, w := range []int{100, 120, 160} {
 		m.width = w
-		if got := lipgloss.Width(m.viewHome()); got > w {
+		if got := lipgloss.Width(m.View()); got > w {
 			t.Fatalf("width %d: home renders %d wide", w, got)
 		}
 	}
@@ -93,6 +97,10 @@ func TestPortraitToggleKey(t *testing.T) {
 	m := testModel()
 	m.page = pageHome
 	next, _ := m.Update(keyMsg("p"))
+	if next.(model).portrait != portraitPhoto {
+		t.Fatal("p should turn the portrait on")
+	}
+	next, _ = next.(model).Update(keyMsg("p"))
 	if next.(model).portrait != portraitDither {
 		t.Fatal("p should switch to the dither portrait")
 	}
@@ -101,8 +109,8 @@ func TestPortraitToggleKey(t *testing.T) {
 		t.Fatal("p should then switch to ascii")
 	}
 	next, _ = next.(model).Update(keyMsg("p"))
-	if next.(model).portrait != portraitPhoto {
-		t.Fatal("p should cycle back to the photo")
+	if next.(model).portrait != portraitOff {
+		t.Fatal("p should then turn it off again")
 	}
 }
 
@@ -131,7 +139,7 @@ func TestDumpHome(t *testing.T) {
 	if err := os.WriteFile(path+".creations", []byte(c.viewCreations()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, st := range []portraitStyle{portraitPhoto, portraitDither, portraitASCII} {
+	for _, st := range []portraitStyle{portraitOff, portraitPhoto, portraitDither, portraitASCII} {
 		m.portrait = st
 		if err := os.WriteFile(path+"."+st.String(), []byte(m.viewHome()), 0o644); err != nil {
 			t.Fatal(err)

@@ -90,8 +90,10 @@ func init() {
 			m = m.setTheme(arg)
 			return m, "Theme: " + themes[m.themeIndex].name, nil
 		}},
-		{"/portrait", "[style]", "photo, dither or ascii on the home page", func(m model, arg string) (model, string, tea.Cmd) {
+		{"/portrait", "[style]", "photo, dither, ascii or off, on the home page", func(m model, arg string) (model, string, tea.Cmd) {
 			switch strings.ToLower(arg) {
+			case "off":
+				m.portrait = portraitOff
 			case "photo":
 				m.portrait = portraitPhoto
 			case "dither":
@@ -122,8 +124,7 @@ func consoleHelp() string {
 	for _, c := range consoleCmds {
 		fmt.Fprintf(&b, "%-20s %s\n", strings.TrimSpace(c.name+" "+c.args), c.desc)
 	}
-	b.WriteString("\n↑ ↓ history · tab complete · esc leave")
-	return b.String()
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func themeNames() string {
@@ -322,16 +323,15 @@ func (m model) newStyle() lipgloss.Style {
 }
 
 func (m model) viewConsole() string {
-	t := themes[m.themeIndex]
-	w := clamp(m.width-2, 40, 96)
+	t := m.theme()
+	w := clamp(m.width, 40, 96)
 	inner := w - 4
-	panel := m.newStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.dim).Padding(0, 1).Width(w - 2)
+	panel := m.newStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.rule).Padding(0, 1).Width(w - 2)
 	prompt := m.newStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.accent).Padding(0, 1).Width(w - 2)
 
 	welcome := panel.Render(
 		m.styles.name.Render("✻ ") + m.styles.body.Render("Welcome to ") + m.styles.name.Render("chris") + m.styles.body.Render("'s terminal") + "\n\n" +
-			m.styles.dim.Render("  /help for commands · tab to complete · esc to leave") + "\n" +
-			m.styles.dim.Render("  cwd: ~/chris"))
+			m.styles.dim.Render("  /help lists commands, tab completes, ↑ ↓ recalls"))
 
 	// Transcript: newest at the bottom, clipped to the space available.
 	var lines []string
@@ -341,7 +341,7 @@ func (m model) viewConsole() string {
 			for i, l := range strings.Split(m.wrapBlock(e.out, inner-4), "\n") {
 				lead := "  "
 				if i == 0 {
-					lead = m.styles.name.Render("⏺ ")
+					lead = m.styles.name.Render("● ")
 				}
 				lines = append(lines, lead+m.styles.body.Render(l))
 			}
@@ -371,10 +371,16 @@ func (m model) viewConsole() string {
 	if m.presence.count > 1 {
 		online = fmt.Sprintf(" · %d online", m.presence.count)
 	}
-	status := m.styles.name.Render(" ⏵ ") + m.styles.dim.Render("chris@ssh · "+t.name+online+" · ctrl+l clear · esc home")
+	status := m.styles.dim.Render("  chris@ssh · "+t.name+online) + m.styles.rule.Render(" · ") + m.hints("ctrl+l", "clear", "esc", "home")
 
 	// Fit the transcript between the fixed parts.
-	fixed := lipgloss.Height(welcome) + lipgloss.Height(box) + len(sugg) + 3
+	fixed := lipgloss.Height(box) + len(sugg) + 2
+	parts := []string{welcome, ""}
+	if m.height > 0 && len(lines) > m.height-fixed-lipgloss.Height(welcome)-1 {
+		parts = []string{""} // the answer matters more than the welcome by now
+	} else {
+		fixed += lipgloss.Height(welcome)
+	}
 	if room := m.height - fixed; m.height > 0 && len(lines) > room {
 		if room < 0 {
 			room = 0
@@ -382,7 +388,6 @@ func (m model) viewConsole() string {
 		lines = lines[len(lines)-room:]
 	}
 
-	parts := []string{welcome, ""}
 	parts = append(parts, lines...)
 	parts = append(parts, box)
 	parts = append(parts, sugg...)
@@ -397,6 +402,18 @@ func (m model) wrapBlock(s string, width int) string {
 	for _, l := range strings.Split(s, "\n") {
 		if lipgloss.Width(l) <= width {
 			out = append(out, l)
+			continue
+		}
+		// Keep the columns of "/command   description" rows.
+		if i := strings.LastIndex(l, "  "); i > 0 && lipgloss.Width(l[:i+2]) < width/2 {
+			label := l[:i+2]
+			indent := strings.Repeat(" ", lipgloss.Width(label))
+			for n, d := range strings.Split(m.wrapText(l[i+2:], width-len(indent)), "\n") {
+				if n > 0 {
+					label = indent
+				}
+				out = append(out, label+d)
+			}
 			continue
 		}
 		out = append(out, m.wrapText(l, width))

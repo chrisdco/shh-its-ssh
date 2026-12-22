@@ -21,7 +21,8 @@ import (
 // picture. Rendering at runtime lets it fit the visitor's window, follow the
 // theme, and degrade to whatever their terminal supports.
 //
-// Three styles, cycled with "p" on the home page:
+// It is off by default (the home page shows a quiet sky instead). "p" on the
+// home page cycles off and three styles:
 //
 //   - portraitPhoto: each cell is sampled as a 4×8 grid and the best-fitting
 //     block glyph (halves, quadrants, eighths) is chosen with a two-tone
@@ -36,7 +37,8 @@ var portraitPNG []byte
 type portraitStyle int
 
 const (
-	portraitPhoto portraitStyle = iota
+	portraitOff portraitStyle = iota
+	portraitPhoto
 	portraitDither
 	portraitASCII
 	numPortraitStyles
@@ -44,6 +46,8 @@ const (
 
 func (s portraitStyle) String() string {
 	switch s {
+	case portraitOff:
+		return "off"
 	case portraitPhoto:
 		return "photo"
 	case portraitDither:
