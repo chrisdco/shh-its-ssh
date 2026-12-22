@@ -15,15 +15,14 @@ import (
 
 // ── Portrait ──────────────────────────────────────────────────────────────────
 // The portrait is rendered at runtime from an embedded grayscale tone map
-// (assets/portrait.png — cropped, black-pointed and contrast-tuned by
-// tools/portrait/prep.py). It is drawn as a monochrome photo in the active
-// theme's *text* color, so it reads as part of the page rather than a pasted
-// picture. Rendering at runtime lets it fit the visitor's window, follow the
+// (assets/portrait.png, made from any photo by tools/portrait). It is drawn in
+// the active theme's *text* color, so it reads as part of the page rather than a
+// pasted picture. Rendering at runtime lets it fit the visitor's window, follow the
 // theme, and degrade to whatever their terminal supports.
 //
-// It is off by default (the home page shows a quiet sky instead). "p" on the
-// home page cycles off and three styles:
+// "p" on the home page cycles the styles, then off (a moon takes its place):
 //
+//   - portraitSketch: the default, a chalk drawing in braille (sketch.go).
 //   - portraitPhoto: each cell is sampled as a 4×8 grid and the best-fitting
 //     block glyph (halves, quadrants, eighths) is chosen with a two-tone
 //     least-squares fit — the idea that makes chafa look sharp — then both
@@ -37,15 +36,18 @@ var portraitPNG []byte
 type portraitStyle int
 
 const (
-	portraitOff portraitStyle = iota
+	portraitSketch portraitStyle = iota
 	portraitPhoto
 	portraitDither
 	portraitASCII
+	portraitOff
 	numPortraitStyles
 )
 
 func (s portraitStyle) String() string {
 	switch s {
+	case portraitSketch:
+		return "sketch"
 	case portraitOff:
 		return "off"
 	case portraitPhoto:
@@ -336,11 +338,25 @@ func renderDitherCells(src *grayImage, cols, rows int) [][]pcell {
 		lum[i] = (sig(v) - s0) / (s1 - s0)
 	}
 
-	on := make([]bool, len(lum))
-	for y := 0; y < ph; y++ {
-		for x := 0; x < pw; x++ {
-			i := y*pw + x
-			old := lum[i]
+	on := atkinson(lum, pw, ph)
+	grid := make([][]pcell, rows)
+	for cy := range grid {
+		grid[cy] = make([]pcell, cols)
+		for cx := range grid[cy] {
+			grid[cy][cx] = brailleCell(on, pw, cx, cy)
+		}
+	}
+	return grid
+}
+
+// atkinson dithers tones to dots, in place. Error is never pushed into empty
+// (zero) areas, so the backdrop stays clean.
+func atkinson(v []float64, w, h int) []bool {
+	on := make([]bool, len(v))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := y*w + x
+			old := v[i]
 			nv := 0.0
 			if old >= 0.5 {
 				nv = 1
@@ -349,33 +365,29 @@ func renderDitherCells(src *grayImage, cols, rows int) [][]pcell {
 			e := (old - nv) / 8
 			for _, d := range [][2]int{{1, 0}, {2, 0}, {-1, 1}, {0, 1}, {1, 1}, {0, 2}} {
 				xx, yy := x+d[0], y+d[1]
-				if xx >= 0 && xx < pw && yy < ph && lum[yy*pw+xx] > 0 {
-					lum[yy*pw+xx] += e
+				if xx >= 0 && xx < w && yy < h && v[yy*w+xx] > 0 {
+					v[yy*w+xx] += e
 				}
 			}
 		}
 	}
+	return on
+}
 
-	grid := make([][]pcell, rows)
-	for cy := 0; cy < rows; cy++ {
-		grid[cy] = make([]pcell, cols)
-		for cx := 0; cx < cols; cx++ {
-			var bits rune
-			for dy := 0; dy < 4; dy++ {
-				for dx := 0; dx < 2; dx++ {
-					if on[(cy*4+dy)*pw+cx*2+dx] {
-						bits |= brailleBit[dy][dx]
-					}
-				}
-			}
-			if bits == 0 {
-				grid[cy][cx] = blank()
-			} else {
-				grid[cy][cx] = pcell{ch: 0x2800 + bits, fg: 1, bg: -1}
+// brailleCell packs a 2×4 block of dots into one character.
+func brailleCell(on []bool, pw, cx, cy int) pcell {
+	var bits rune
+	for dy := 0; dy < 4; dy++ {
+		for dx := 0; dx < 2; dx++ {
+			if on[(cy*4+dy)*pw+cx*2+dx] {
+				bits |= brailleBit[dy][dx]
 			}
 		}
 	}
-	return grid
+	if bits == 0 {
+		return blank()
+	}
+	return pcell{ch: 0x2800 + bits, fg: 1, bg: -1}
 }
 
 // ── ASCII: character density, error-diffused ──────────────────────────────────
@@ -493,6 +505,8 @@ func renderPortrait(style portraitStyle, maxRows int, p termenv.Profile, tint [3
 	}
 	var grid [][]pcell
 	switch style {
+	case portraitSketch:
+		grid = renderSketchCells(src, cols, rows)
 	case portraitPhoto:
 		grid = renderPhotoCells(src, cols, rows)
 	case portraitDither:

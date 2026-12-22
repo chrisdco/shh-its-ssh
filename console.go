@@ -90,10 +90,12 @@ func init() {
 			m = m.setTheme(arg)
 			return m, "Theme: " + themes[m.themeIndex].name, nil
 		}},
-		{"/portrait", "[style]", "photo, dither, ascii or off, on the home page", func(m model, arg string) (model, string, tea.Cmd) {
+		{"/portrait", "[style]", "sketch, photo, dither, ascii or off", func(m model, arg string) (model, string, tea.Cmd) {
 			switch strings.ToLower(arg) {
 			case "off":
 				m.portrait = portraitOff
+			case "sketch":
+				m.portrait = portraitSketch
 			case "photo":
 				m.portrait = portraitPhoto
 			case "dither":

@@ -18,13 +18,14 @@ One `main` package, split by concern:
 | `cli.go` | Shared content (bio, contacts, creations) + CLI commands, plaintext, scp/sftp assets |
 | `presence.go` | Live hub (presence, guestbook), `teaMiddleware`, per-session `newModel` |
 | `portrait.go` | Monochrome portrait renderer (`assets/portrait.png`) |
+| `sketch.go` | The default portrait style, drawn from the photo's lines |
 | `console.go` | Claude Code–style console page |
 | `demos.go` | Playable project demos (VimTex, Incline, Buds) |
 | `card.go` | Contact card + QR code (MECARD) |
 | `admin.go` | Guestbook moderation (admin key) + spam filter |
 | `github.go` | Hourly "recently pushed" fetch |
 | `ratelimit.go` / `store.go` | Abuse limits / guestbook persistence |
-| `tools/portrait/prep.py` | Regenerates the portrait asset (dev-only, not built) |
+| `tools/portrait` | Makes the portrait asset from a photo (dev-only, not in the image) |
 
 Tests sit next to what they cover (`main_test.go`, `portrait_test.go`,
 `console_test.go`, `demos_test.go`, `admin_test.go`).
@@ -151,19 +152,24 @@ page from 50x24 up: **add new pages to it.** Running text wraps at `prose()`.
 ## Home sky (`sky.go`)
 
 The ASCII name, hand-placed stars that brighten and fade in place, and a line-art
-moon on canvases of `moonFrom` columns or more. The home bio drops paragraphs from
+moon on canvases of `moonFrom` columns or more when the portrait is not shown. The home bio drops paragraphs from
 the bottom when the window is short.
 
 ## Portrait (`portrait.go`)
 
-Off by default (`portraitOff`); `p` on home or `/portrait` turns it on, and it then
-replaces the moon and sits right of the bio. It is rendered at runtime from one embedded grayscale
-tone map, `assets/portrait.png` (cropped, black-pointed, mild CLAHE —
-regenerate with `tools/portrait/prep.py`). It is **monochrome by design**: every
-glyph is a shade of the theme's *text* color (`theme.fg`), never full color.
+On by default at the right of home (`homePortrait`), from 80x24 up; smaller windows
+drop it. It is rendered at runtime from one embedded grayscale tone map,
+`assets/portrait.png`. To change the photo, run
+`go run ./tools/portrait -crop left,top,right,bottom photo.jpg` and rebuild: no
+style is tuned to one face. Dark backdrops work best. It is **monochrome by
+design**: every glyph is a shade of the theme's *text* color (`theme.fg`).
 Tones below `blackCut` are left empty so the subject floats on the terminal's own
-background. Three styles, cycled with `p` (`model.portrait`):
+background. Styles, cycled with `p` or `/portrait` (`model.portrait`), then off:
 
+- **sketch** (default, `sketch.go`) — finds thin dark lines, broad dark shapes,
+  hair strands and the outline, and draws them in quadrant blocks: features
+  bright, hair and outline dim. Not braille: DejaVu draws unlit braille dots as
+  rings, which fills the drawing in.
 - **photo** — each cell is sampled as 4×8 subpixels and the
   best-fitting block glyph (halves, quadrants, eighths) is chosen with a
   two-tone least-squares fit (chafa-style). Needs 256 colors or truecolor; on
@@ -172,9 +178,10 @@ background. Three styles, cycled with `p` (`model.portrait`):
 - **ascii** — a short density ramp (` .:-=+*#%@`), shaded by tone.
 
 `renderPortrait` caches by (style, rows, color profile, tint) since the home page
-redraws every tick. **Keep the portrait off the animated lines**: the sky
-sits above the portrait+bio row so bubbletea's line diff never resends the
-photo (a shaded photo beside an animated line costs ~150 KB/s per visitor).
+redraws every tick. **Keep the shaded styles off
+the animated lines**: they start below the sky so bubbletea's line diff never
+resends them (a shaded photo beside an animated line costs ~150 KB/s per
+visitor). The sketch is cheap enough to stand beside the stars.
 The Dockerfile must `COPY assets` — `go:embed` fails the build otherwise.
 
 ## Console (`console.go`)

@@ -81,12 +81,13 @@ Full detail in [`AGENTS.md`](./AGENTS.md). The essentials:
 | `presence.go` | `hub` (presence + guestbook), `teaMiddleware`, `newModel`. |
 | `layout.go` | Shared page frame: canvas width, header, key hints, list windowing, color-profile detection. |
 | `sky.go` | Home header: ASCII name, stars, moon. |
-| `portrait.go` | Optional monochrome portrait (photo / dither / ascii) from `assets/portrait.png`; off by default. |
+| `portrait.go` | Monochrome portrait styles (sketch / photo / dither / ascii / off) from `assets/portrait.png`. |
+| `sketch.go` | The default portrait: finds outline, features and hair in the photo and draws them in blocks. |
 | `console.go` | Claude Code–style console page (slash commands, completion, history). |
 | `demos.go` | Playable demos of VimTex, Incline and Buds (Creations → enter, or `/demo`). |
 | `card.go` | Contact card with a scannable QR code (`ssh host card`, `/card`, `card.txt`). |
 | `github.go` | Hourly background fetch of recently pushed repos. |
-| `tools/portrait/prep.py` | Regenerates the portrait asset from a source photo. |
+| `tools/portrait` | Makes the portrait asset from a photo: `go run ./tools/portrait -crop l,t,r,b photo.jpg`. |
 | `store.go` | File-backed persistence (`$DATA_DIR/guestbook.json`) for entries + visit count. |
 | `ratelimit.go` | Sliding-window `limiter` (self-pruning) + proxy-aware connection rate limit. |
 | `main_test.go` | Deterministic unit tests (render views to an Ascii renderer; assert on text). |

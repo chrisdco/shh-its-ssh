@@ -21,7 +21,7 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 - A live **guestbook** wall with real-time presence — see who else is connected right now and leave a mark everyone sees instantly.
 - **Reflections** render as scrollable, styled Markdown (via [glamour](https://github.com/charmbracelet/glamour)): build notes for the featured projects.
 - ASCII name under a quiet starfield on the landing page, with a crescent moon in windows of about 100 columns or more.
-- An optional portrait rendered from a photo in the terminal's text color (press `p`; off by default).
+- A portrait sketched from a photo in the terminal's text color (press `p` for other styles, or off).
 - A **Claude Code–style console** (press `/` on the home page): a prompt with slash-command completion, history, and a transcript — `/projects`, `/project vimtex`, `/now`, `/theme amber`, `/help`.
 - **Creations** browser with a live "recently pushed" line pulled from the GitHub API.
 - **Playable demos** of the featured projects (enter on a project marked ▸ play, or `/demo <name>`): a Vim-style LaTeX editor with a simulated co-editor (VimTex), a double-progression coach with an offline outbox (Incline), and a meet-up map where steps are relayed and Postgres keeps only one last-seen spot per person (Buds).
@@ -40,7 +40,7 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 | `←` `→` / `tab` / `h` `l` | Move between sections (home) |
 | `↑` `↓` / `k` `j` | Move within a list / scroll an article |
 | `enter` | Open the selected section / item |
-| `p` | Show the optional portrait on the home page (off / photo / dither / ascii) |
+| `p` | Change the portrait on the home page (sketch / photo / dither / ascii / off) |
 | `/` | Open the console (home page) |
 | `t` | Cycle the color theme |
 | `esc` | Go back |

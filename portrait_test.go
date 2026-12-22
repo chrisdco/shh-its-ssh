@@ -14,7 +14,7 @@ import (
 
 func TestPortraitRendersAtRequestedHeight(t *testing.T) {
 	tint := parseHex("#d4d4d4")
-	for _, style := range []portraitStyle{portraitPhoto, portraitDither, portraitASCII} {
+	for _, style := range []portraitStyle{portraitSketch, portraitPhoto, portraitDither, portraitASCII} {
 		for _, rows := range []int{12, 18, 24} {
 			out := renderPortrait(style, rows, termenv.TrueColor, tint)
 			if got := lipgloss.Height(out); got != rows {
@@ -72,45 +72,92 @@ func TestPortraitDegradesWithoutColor(t *testing.T) {
 }
 
 func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
+	const blocks = "▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
 	m := testModel() // 120x40
-	if strings.ContainsAny(m.viewHome(), "⠁⠂⠄⡀⢀⣿") {
-		t.Fatal("the portrait should be off by default")
+	m.page = pageHome
+	if m.portrait != portraitSketch || !strings.ContainsAny(m.viewHome(), blocks) {
+		t.Fatal("the sketch should be on the home page by default")
 	}
-	m.portrait = portraitPhoto
-	if !strings.ContainsAny(m.viewHome(), "⠁⠂⠄⡀⢀⣿") {
-		t.Fatal("expected portrait on a 120x40 terminal")
+	for _, st := range []portraitStyle{portraitSketch, portraitPhoto, portraitDither, portraitASCII, portraitOff} {
+		m.portrait = st
+		for _, size := range [][2]int{{80, 24}, {84, 30}, {100, 30}, {120, 40}, {160, 50}} {
+			m.width, m.height = size[0], size[1]
+			v := m.View()
+			if w, h := lipgloss.Width(v), lipgloss.Height(v); w > size[0] || h > size[1] {
+				t.Fatalf("%v at %v: home renders %dx%d", st, size, w, h)
+			}
+			if !strings.Contains(v, "Creations") || !strings.Contains(v, "quit") {
+				t.Fatalf("%v at %v: home lost its tabs or hints", st, size)
+			}
+		}
 	}
-	m.width = 80
-	if strings.ContainsAny(m.viewHome(), "⣿") {
+	m.portrait, m.width, m.height = portraitSketch, 60, 40
+	if strings.ContainsAny(m.viewHome(), blocks) {
 		t.Fatal("portrait should be dropped on a narrow terminal")
 	}
-	// Nothing on screen may exceed the terminal.
-	for _, w := range []int{100, 120, 160} {
-		m.width = w
-		if got := lipgloss.Width(m.View()); got > w {
-			t.Fatalf("width %d: home renders %d wide", w, got)
+}
+
+// The sketch has to work for whatever photo is embedded, so check it on a
+// made-up face: a lit oval on black with one dark line across it.
+func TestSketchDrawsOutlineAndFeatures(t *testing.T) {
+	src := &grayImage{w: 320, h: 352, v: make([]float64, 320*352)}
+	for y := 0; y < src.h; y++ {
+		for x := 0; x < src.w; x++ {
+			dx, dy := float64(x-160)/110, float64(y-176)/140
+			if dx*dx+dy*dy < 1 {
+				src.v[y*src.w+x] = 0.7
+			}
+			if y >= 150 && y < 153 && x > 100 && x < 220 {
+				src.v[y*src.w+x] = 0.1
+			}
 		}
+	}
+	grid := renderSketchCells(src, 40, 22)
+	var face, outline, inside int
+	for y, row := range grid {
+		for x, c := range row {
+			switch {
+			case c.ch == ' ':
+			case c.fg == faceTone:
+				face++
+			default:
+				outline++
+			}
+			if y >= 13 && y <= 16 && x >= 14 && x <= 26 && c.ch != ' ' {
+				inside++
+			}
+		}
+	}
+	if face < 10 || outline < 30 || inside != 0 {
+		t.Fatalf("face=%d outline=%d plain skin=%d", face, outline, inside)
+	}
+	for _, c := range grid[0] {
+		if c.ch != ' ' {
+			t.Fatal("the backdrop should stay empty")
+		}
+	}
+}
+
+func TestMoonStandsInForThePortrait(t *testing.T) {
+	m := testModel()
+	if strings.Contains(m.viewHome(), "'._  _.'") {
+		t.Fatal("no moon beside the portrait")
+	}
+	m.portrait = portraitOff
+	if !strings.Contains(m.viewHome(), "'._  _.'") {
+		t.Fatal("the moon should show when the portrait is off")
 	}
 }
 
 func TestPortraitToggleKey(t *testing.T) {
 	m := testModel()
 	m.page = pageHome
-	next, _ := m.Update(keyMsg("p"))
-	if next.(model).portrait != portraitPhoto {
-		t.Fatal("p should turn the portrait on")
-	}
-	next, _ = next.(model).Update(keyMsg("p"))
-	if next.(model).portrait != portraitDither {
-		t.Fatal("p should switch to the dither portrait")
-	}
-	next, _ = next.(model).Update(keyMsg("p"))
-	if next.(model).portrait != portraitASCII {
-		t.Fatal("p should then switch to ascii")
-	}
-	next, _ = next.(model).Update(keyMsg("p"))
-	if next.(model).portrait != portraitOff {
-		t.Fatal("p should then turn it off again")
+	for _, want := range []portraitStyle{portraitPhoto, portraitDither, portraitASCII, portraitOff, portraitSketch} {
+		next, _ := m.Update(keyMsg("p"))
+		m = next.(model)
+		if m.portrait != want {
+			t.Fatalf("p gave %v, want %v", m.portrait, want)
+		}
 	}
 }
 
@@ -139,7 +186,7 @@ func TestDumpHome(t *testing.T) {
 	if err := os.WriteFile(path+".creations", []byte(c.viewCreations()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, st := range []portraitStyle{portraitOff, portraitPhoto, portraitDither, portraitASCII} {
+	for _, st := range []portraitStyle{portraitSketch, portraitPhoto, portraitDither, portraitASCII, portraitOff} {
 		m.portrait = st
 		if err := os.WriteFile(path+"."+st.String(), []byte(m.viewHome()), 0o644); err != nil {
 			t.Fatal(err)

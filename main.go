@@ -115,7 +115,7 @@ type model struct {
 	// Theming + secret hunt.
 	renderer    *lipgloss.Renderer
 	themeIndex  int
-	portrait    portraitStyle // off by default; "p" cycles the styles
+	portrait    portraitStyle // "p" cycles the styles, then off
 	foundSnake  bool
 	foundKonami bool
 
@@ -788,39 +788,40 @@ func (m model) viewBoot() string {
 }
 
 func (m model) viewHome() string {
-	w := m.prose()
-	lead := m.styles.body.Render(m.wrapText(bioLead, w))
-	work := m.styles.body.Render(m.wrapText(bioWork, w))
-	more := m.styles.dim.Render(m.wrapText(bioEdu+" "+bioFocus, w))
 	nav := m.homeTabs()
 	if m.presence.count > 1 {
 		nav += "\n\n" + m.styles.name.Render("● ") + m.styles.dim.Render(fmt.Sprintf("%d exploring now", m.presence.count))
 	}
 	hint := m.hints("← →", "move", "enter", "open", "/", "console", "t", "theme", "q", "quit")
+	foot := "\n\n" + nav + "\n\n" + hint
+	room := m.height - lipgloss.Height(foot) + 1 // rows above the tabs
 
-	// Short windows keep the name, the first line and the tabs, and give up the
-	// rest of the bio from the bottom.
-	sky := m.renderSky()
-	bio := []string{lead, work, more}
-	compose := func() string {
-		return sky + "\n\n" + strings.Join(append(append([]string(nil), bio...), nav), "\n\n")
+	if face, cols := m.homePortrait(room); face != "" {
+		text := m
+		text.width -= cols + portraitGutter
+		column := lipgloss.NewStyle().Width(m.width - cols)
+		return lipgloss.JoinHorizontal(lipgloss.Top, column.Render(text.homeIntro(room, false)), face) + foot
 	}
-	content := compose()
-	for m.height > 0 && len(bio) > 1 && lipgloss.Height(content)+1+lipgloss.Height(hint) > m.height {
-		bio = bio[:len(bio)-1]
-		content = compose()
-	}
+	return m.homeIntro(room, true) + foot
+}
 
-	// The optional portrait sits under the sky, never beside it: the stars
-	// redraw as they twinkle, and the (byte-heavy) photo should be sent once.
-	if m.portrait != portraitOff {
-		text := strings.Join(append(append([]string(nil), bio...), nav), "\n\n")
-		if rows := m.portraitRows(skyRows, lipgloss.Width(text)); rows > 0 {
-			photo := renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg)))
-			content = sky + "\n\n" + lipgloss.JoinHorizontal(lipgloss.Top, text, "   ", photo)
+// homeIntro is the sky and the bio. Short windows keep the name and the first
+// line, and give up the rest of the bio from the bottom.
+func (m model) homeIntro(room int, moon bool) string {
+	w := m.prose()
+	bio := []string{
+		m.styles.body.Render(m.wrapText(bioLead, w)),
+		m.styles.body.Render(m.wrapText(bioWork, w)),
+		m.styles.dim.Render(m.wrapText(bioEdu+" "+bioFocus, w)),
+	}
+	sky := m.renderSky(moon)
+	for {
+		intro := sky + "\n\n" + strings.Join(bio, "\n\n")
+		if m.height <= 0 || len(bio) == 1 || lipgloss.Height(intro) <= room {
+			return intro
 		}
+		bio = bio[:len(bio)-1]
 	}
-	return content + "\n\n" + hint
 }
 
 // homeTabs lays out the sections on one line, or two when the window is narrow.
@@ -850,24 +851,33 @@ func (m model) homeTabs() string {
 	return b.String()
 }
 
-// portraitRows sizes the portrait to the space left beside the bio, or returns
-// 0 when the terminal is too small to show it well.
-func (m model) portraitRows(headerH, bioW int) int {
-	if m.width == 0 || m.height == 0 {
-		return 0
+const (
+	portraitGutter = 3
+	portraitText   = 40 // narrowest the bio gets beside the portrait
+	portraitMin    = 18 // rows below which a face stops being readable
+	portraitMax    = 22
+)
+
+// homePortrait renders the portrait for the right of the home page and returns
+// its width, or "" when it is off or the window is too small to show it well.
+//
+// The sketch is a few bytes a row, so it can stand beside the twinkling stars.
+// The shaded styles start below them: every star change resends its whole line.
+func (m model) homePortrait(room int) (string, int) {
+	if m.portrait == portraitOff || m.width == 0 || m.height == 0 {
+		return "", 0
 	}
-	rows := m.height - headerH - 3 // gaps + hint
-	if rows > 24 {
-		rows = 24
+	top := 0
+	if m.portrait != portraitSketch {
+		top = skyRows + 1
 	}
-	// Shrink to fit the width (portrait + gutter + bio).
-	for rows >= 12 {
-		if c, _ := portraitSize(rows); c+3+bioW <= m.width {
-			return rows
+	for rows := min(room-top, portraitMax); rows >= portraitMin; rows-- {
+		if cols, _ := portraitSize(rows); cols+portraitGutter+portraitText <= m.width {
+			face := renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg)))
+			return strings.Repeat("\n", top) + face, cols
 		}
-		rows--
 	}
-	return 0
+	return "", 0
 }
 
 func (m model) colorProfile() termenv.Profile {

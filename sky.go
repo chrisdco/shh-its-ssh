@@ -8,7 +8,8 @@ import (
 
 // ── Night sky ─────────────────────────────────────────────────────────────────
 // The top of the home page: the name in letters, a few stars that fade in and
-// out where they are, and a crescent moon when there is room for one.
+// out where they are, and a crescent moon when there is room for one and the
+// portrait is not shown.
 
 const asciiName = `
       __       _
@@ -61,7 +62,8 @@ func (s star) twinkle(frame int) (string, bool) {
 	}
 }
 
-func (m model) renderSky() string {
+// renderSky draws the sky across the canvas, with the moon only if asked for.
+func (m model) renderSky(moon bool) string {
 	type cell struct {
 		s     string
 		style lipgloss.Style
@@ -97,7 +99,7 @@ func (m model) renderSky() string {
 		}
 	}
 	put(strings.Split(strings.Trim(asciiName, "\n"), "\n"), 0, 1, m.styles.name)
-	if m.width >= moonFrom && m.portrait == portraitOff {
+	if moon && m.width >= moonFrom {
 		put(strings.Split(strings.Trim(asciiMoon, "\n"), "\n"), moonCol, 0, m.styles.body)
 	}
 
