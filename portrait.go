@@ -22,13 +22,14 @@ import (
 //
 // "p" on the home page cycles the styles, then off (a moon takes its place):
 //
-//   - portraitSketch: the default, a chalk drawing in braille (sketch.go).
+//   - portraitStars: the default, light drawn in the same stars as the sky.
+//   - portraitASCII: a short character ramp. Works literally everywhere.
+//   - portraitDots: Atkinson-dithered braille (2×4 dots per cell). Some fonts
+//     draw unlit braille dots as rings, so it is not the default.
 //   - portraitPhoto: each cell is sampled as a 4×8 grid and the best-fitting
 //     block glyph (halves, quadrants, eighths) is chosen with a two-tone
 //     least-squares fit — the idea that makes chafa look sharp — then both
 //     tones are shades of the text color. Needs 256 colors or better.
-//   - portraitDither: Atkinson-dithered braille (2×4 dots per cell).
-//   - portraitASCII: classic character-density art. Works literally everywhere.
 
 //go:embed assets/portrait.png
 var portraitPNG []byte
@@ -36,28 +37,17 @@ var portraitPNG []byte
 type portraitStyle int
 
 const (
-	portraitSketch portraitStyle = iota
-	portraitPhoto
-	portraitDither
+	portraitStars portraitStyle = iota
 	portraitASCII
+	portraitDots
+	portraitPhoto
 	portraitOff
 	numPortraitStyles
 )
 
-func (s portraitStyle) String() string {
-	switch s {
-	case portraitSketch:
-		return "sketch"
-	case portraitOff:
-		return "off"
-	case portraitPhoto:
-		return "photo"
-	case portraitDither:
-		return "dither"
-	default:
-		return "ascii"
-	}
-}
+var portraitNames = [numPortraitStyles]string{"stars", "ascii", "dots", "photo", "off"}
+
+func (s portraitStyle) String() string { return portraitNames[s] }
 
 // blackCut is the tone below which a pixel counts as backdrop: it is left empty
 // so the subject floats on the visitor's own terminal background.
@@ -129,7 +119,7 @@ func portraitSize(maxRows int) (cols, rows int) {
 	if src == nil {
 		return 0, 0
 	}
-	rows = clamp(maxRows, 10, 26)
+	rows = clamp(maxRows, 10, portraitMax)
 	cols = int(math.Round(float64(rows) * 2 * float64(src.w) / float64(src.h) * 1.02))
 	return cols, rows
 }
@@ -318,32 +308,30 @@ func toneCell(ch rune, fm, bm float64) pcell {
 	}
 }
 
-// ── Dither: Atkinson-dithered braille ─────────────────────────────────────────
+// ── Dots: Atkinson-dithered braille ─────────────────────────────────────────
 
 // brailleBit maps a dot at (x,y) within a 2×4 braille cell to its bit.
 var brailleBit = [4][2]rune{{0x01, 0x08}, {0x02, 0x10}, {0x04, 0x20}, {0x40, 0x80}}
 
-func renderDitherCells(src *grayImage, cols, rows int) [][]pcell {
+func renderDotCells(src *grayImage, cols, rows int) [][]pcell {
 	pw, ph := cols*2, rows*4
 	lum := src.resample(pw, ph)
-	sharpen(lum, pw, ph, 1.2)
-	// S-curve for punchy midtones; the backdrop stays at zero.
-	sig := func(v float64) float64 { return 1 / (1 + math.Exp(-6*(v-0.45))) }
-	s0, s1 := sig(0), sig(1)
+	sharpen(lum, pw, ph, 1.0)
+	// Hold the brightest skin short of solid, so it keeps some texture.
 	for i, v := range lum {
 		if v < blackCut {
 			lum[i] = 0
 			continue
 		}
-		lum[i] = (sig(v) - s0) / (s1 - s0)
+		lum[i] = 0.8 * math.Pow(v, 1.25)
 	}
-
 	on := atkinson(lum, pw, ph)
+	tone := src.resample(cols, rows)
 	grid := make([][]pcell, rows)
 	for cy := range grid {
 		grid[cy] = make([]pcell, cols)
 		for cx := range grid[cy] {
-			grid[cy][cx] = brailleCell(on, pw, cx, cy)
+			grid[cy][cx] = brailleCell(on, pw, cx, cy, glyphTone(tone[cy*cols+cx]))
 		}
 	}
 	return grid
@@ -375,7 +363,7 @@ func atkinson(v []float64, w, h int) []bool {
 }
 
 // brailleCell packs a 2×4 block of dots into one character.
-func brailleCell(on []bool, pw, cx, cy int) pcell {
+func brailleCell(on []bool, pw, cx, cy int, tone float64) pcell {
 	var bits rune
 	for dy := 0; dy < 4; dy++ {
 		for dx := 0; dx < 2; dx++ {
@@ -387,39 +375,48 @@ func brailleCell(on []bool, pw, cx, cy int) pcell {
 	if bits == 0 {
 		return blank()
 	}
-	return pcell{ch: 0x2800 + bits, fg: 1, bg: -1}
+	return pcell{ch: 0x2800 + bits, fg: tone, bg: -1}
 }
 
-// ── ASCII: character density, error-diffused ──────────────────────────────────
+// ── Stars and ASCII: glyphs from faint to bright ──────────────────────────────
 
-// asciiRamp runs from sparse to dense glyph coverage. A short ramp reads far
-// cleaner than a 70-glyph one: neighbouring cells stop flickering between
-// unrelated shapes.
-const asciiRamp = " .:-=+*#%@"
+// Short ramps read far cleaner than 70-glyph ones: neighbouring cells stop
+// flickering between unrelated shapes. Gamma balances each set's midtones.
+var (
+	asciiRamp = glyphRamp{[]rune(" .:-=+*#%@"), 0.9}
+	starRamp  = glyphRamp{[]rune(" ··:⋆+*✧✦"), 1.1}
+)
 
-func renderASCIICells(src *grayImage, cols, rows int) [][]pcell {
-	// Average each cell over a 2×4 patch first, then sharpen: characters lose
-	// more detail than blocks do.
+type glyphRamp struct {
+	glyphs []rune
+	gamma  float64
+}
+
+func (g glyphRamp) render(src *grayImage, cols, rows int) [][]pcell {
 	lum := src.resample(cols, rows)
-	sharpen(lum, cols, rows, 1.0)
-	ramp := []rune(asciiRamp)
-	levels := float64(len(ramp) - 1)
+	sharpen(lum, cols, rows, 0.9)
+	levels := float64(len(g.glyphs) - 1)
 	grid := make([][]pcell, rows)
 	for y := 0; y < rows; y++ {
 		grid[y] = make([]pcell, cols)
 		for x := 0; x < cols; x++ {
 			v := lum[y*cols+x]
-			idx := int(math.Round(math.Max(0, math.Min(1, v)) * levels))
-			if v < blackCut || idx == 0 {
+			ch := g.glyphs[int(math.Round(math.Pow(v, g.gamma)*levels))]
+			if v < blackCut/2 || ch == ' ' {
 				grid[y][x] = blank()
 				continue
 			}
-			// Density carries the shape; a matching shade of the text color
-			// (where the terminal has one) carries the light.
-			grid[y][x] = pcell{ch: ramp[idx], fg: 0.35 + 0.65*v, bg: -1}
+			grid[y][x] = pcell{ch: ch, fg: glyphTone(v), bg: -1}
 		}
 	}
 	return grid
+}
+
+// glyphTone shades a glyph by the light it stands for. The glyph carries the
+// shape, so a dozen steps are plenty and keep neighbours in one color run: these
+// rows are resent whenever a star beside them twinkles.
+func glyphTone(v float64) float64 {
+	return math.Round((0.35+0.65*math.Min(1, 1.1*v))*12) / 12
 }
 
 // ── Output ────────────────────────────────────────────────────────────────────
@@ -482,10 +479,10 @@ type portraitKey struct {
 var portraitCache sync.Map // portraitKey → string
 
 // effectiveStyle maps a requested style to one the terminal can show well:
-// 16 colors can't carry a shaded photo, so it falls back to the dither.
+// 16 colors can't carry a shaded photo, so it falls back to the dots.
 func effectiveStyle(style portraitStyle, p termenv.Profile) portraitStyle {
 	if style == portraitPhoto && (p == termenv.Ascii || p == termenv.ANSI) {
-		return portraitDither
+		return portraitDots
 	}
 	return style
 }
@@ -505,14 +502,14 @@ func renderPortrait(style portraitStyle, maxRows int, p termenv.Profile, tint [3
 	}
 	var grid [][]pcell
 	switch style {
-	case portraitSketch:
-		grid = renderSketchCells(src, cols, rows)
 	case portraitPhoto:
 		grid = renderPhotoCells(src, cols, rows)
-	case portraitDither:
-		grid = renderDitherCells(src, cols, rows)
+	case portraitDots:
+		grid = renderDotCells(src, cols, rows)
+	case portraitASCII:
+		grid = asciiRamp.render(src, cols, rows)
 	default:
-		grid = renderASCIICells(src, cols, rows)
+		grid = starRamp.render(src, cols, rows)
 	}
 	out := cellsToANSI(grid, p, tint)
 	portraitCache.Store(key, out)

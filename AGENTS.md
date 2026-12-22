@@ -18,7 +18,6 @@ One `main` package, split by concern:
 | `cli.go` | Shared content (bio, contacts, creations) + CLI commands, plaintext, scp/sftp assets |
 | `presence.go` | Live hub (presence, guestbook), `teaMiddleware`, per-session `newModel` |
 | `portrait.go` | Monochrome portrait renderer (`assets/portrait.png`) |
-| `sketch.go` | The default portrait style, drawn from the photo's lines |
 | `console.go` | Claude Code–style console page |
 | `demos.go` | Playable project demos (VimTex, Incline, Buds) |
 | `card.go` | Contact card + QR code (MECARD) |
@@ -157,7 +156,7 @@ the bottom when the window is short.
 
 ## Portrait (`portrait.go`)
 
-On by default at the right of home (`homePortrait`), from 80x24 up; smaller windows
+On by default at the left of home (`homePortrait`), from 80x24 up; smaller windows
 drop it. It is rendered at runtime from one embedded grayscale tone map,
 `assets/portrait.png`. To change the photo, run
 `go run ./tools/portrait -crop left,top,right,bottom photo.jpg` and rebuild: no
@@ -166,22 +165,20 @@ design**: every glyph is a shade of the theme's *text* color (`theme.fg`).
 Tones below `blackCut` are left empty so the subject floats on the terminal's own
 background. Styles, cycled with `p` or `/portrait` (`model.portrait`), then off:
 
-- **sketch** (default, `sketch.go`) — finds thin dark lines, broad dark shapes,
-  hair strands and the outline, and draws them in quadrant blocks: features
-  bright, hair and outline dim. Not braille: DejaVu draws unlit braille dots as
-  rings, which fills the drawing in.
-- **photo** — each cell is sampled as 4×8 subpixels and the
-  best-fitting block glyph (halves, quadrants, eighths) is chosen with a
-  two-tone least-squares fit (chafa-style). Needs 256 colors or truecolor; on
-  16-color/mono terminals `renderPortrait` falls back to dither.
-- **dither** — unsharp + S-curve, then Atkinson-dithered braille (2×4 dots).
+- **stars** (default) — a short ramp of the sky's own glyphs (`·:⋆+*✧✦`).
 - **ascii** — a short density ramp (` .:-=+*#%@`), shaded by tone.
+- **dots** — unsharp, then Atkinson-dithered braille (2×4 dots), shaded by tone.
+  DejaVu draws unlit braille dots as rings, which muddies it, so keep it off the
+  default.
+- **photo** — each cell is sampled as 4×8 subpixels and the best-fitting block
+  glyph (halves, quadrants, eighths) is chosen with a two-tone least-squares fit
+  (chafa-style). Needs 256 colors or truecolor; on 16-color/mono terminals
+  `renderPortrait` falls back to dots.
 
 `renderPortrait` caches by (style, rows, color profile, tint) since the home page
-redraws every tick. **Keep the shaded styles off
-the animated lines**: they start below the sky so bubbletea's line diff never
-resends them (a shaded photo beside an animated line costs ~150 KB/s per
-visitor). The sketch is cheap enough to stand beside the stars.
+redraws every tick. A star that twinkles
+resends its whole line, portrait included. Glyph styles use a dozen shades to keep
+that small; the photo is too heavy, so **the sky holds still beside the photo**.
 The Dockerfile must `COPY assets` — `go:embed` fails the build otherwise.
 
 ## Console (`console.go`)

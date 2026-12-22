@@ -792,17 +792,30 @@ func (m model) viewHome() string {
 	if m.presence.count > 1 {
 		nav += "\n\n" + m.styles.name.Render("● ") + m.styles.dim.Render(fmt.Sprintf("%d exploring now", m.presence.count))
 	}
-	hint := m.hints("← →", "move", "enter", "open", "/", "console", "t", "theme", "q", "quit")
-	foot := "\n\n" + nav + "\n\n" + hint
-	room := m.height - lipgloss.Height(foot) + 1 // rows above the tabs
+	foot := func(keys ...string) string {
+		keys = append([]string{"← →", "move", "enter", "open", "/", "console", "t", "theme"}, keys...)
+		return "\n\n" + nav + "\n\n" + m.hints(append(keys, "q", "quit")...)
+	}
+	room := func(foot string) int { return m.height - lipgloss.Height(foot) + 1 } // rows above the tabs
 
-	if face, cols := m.homePortrait(room); face != "" {
+	withFace := foot("p", "portrait")
+	if face, cols := m.homePortrait(room(withFace)); face != "" {
 		text := m
 		text.width -= cols + portraitGutter
-		column := lipgloss.NewStyle().Width(m.width - cols)
-		return lipgloss.JoinHorizontal(lipgloss.Top, column.Render(text.homeIntro(room, false)), face) + foot
+		if m.portrait == portraitPhoto {
+			text.frame = 0 // see homePortrait
+		}
+		gutter := strings.Repeat(" ", portraitGutter)
+		return lipgloss.JoinHorizontal(lipgloss.Top, face, gutter, text.homeIntro(room(withFace), false)) + withFace
 	}
-	return m.homeIntro(room, true) + foot
+	plain := foot()
+	if on := m; m.portrait == portraitOff {
+		on.portrait = portraitStars
+		if face, _ := on.homePortrait(room(withFace)); face != "" {
+			plain = withFace // "p" would bring it back
+		}
+	}
+	return m.homeIntro(room(plain), true) + plain
 }
 
 // homeIntro is the sky and the bio. Short windows keep the name and the first
@@ -852,29 +865,25 @@ func (m model) homeTabs() string {
 }
 
 const (
-	portraitGutter = 3
+	portraitGutter = 4
 	portraitText   = 40 // narrowest the bio gets beside the portrait
-	portraitMin    = 18 // rows below which a face stops being readable
-	portraitMax    = 22
+	portraitMin    = 16 // rows below which a face stops being readable
+	portraitMax    = 28
 )
 
-// homePortrait renders the portrait for the right of the home page and returns
+// homePortrait renders the portrait for the left of the home page and returns
 // its width, or "" when it is off or the window is too small to show it well.
 //
-// The sketch is a few bytes a row, so it can stand beside the twinkling stars.
-// The shaded styles start below them: every star change resends its whole line.
+// Every star that twinkles resends its whole line, portrait included. That is
+// cheap for glyphs but not for the photo (two colors a cell), so the sky holds
+// still beside the photo.
 func (m model) homePortrait(room int) (string, int) {
 	if m.portrait == portraitOff || m.width == 0 || m.height == 0 {
 		return "", 0
 	}
-	top := 0
-	if m.portrait != portraitSketch {
-		top = skyRows + 1
-	}
-	for rows := min(room-top, portraitMax); rows >= portraitMin; rows-- {
+	for rows := min(room, portraitMax); rows >= portraitMin; rows-- {
 		if cols, _ := portraitSize(rows); cols+portraitGutter+portraitText <= m.width {
-			face := renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg)))
-			return strings.Repeat("\n", top) + face, cols
+			return renderPortrait(m.portrait, rows, m.colorProfile(), parseHex(string(themes[m.themeIndex].fg))), cols
 		}
 	}
 	return "", 0

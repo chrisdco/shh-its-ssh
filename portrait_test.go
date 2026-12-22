@@ -14,7 +14,7 @@ import (
 
 func TestPortraitRendersAtRequestedHeight(t *testing.T) {
 	tint := parseHex("#d4d4d4")
-	for _, style := range []portraitStyle{portraitSketch, portraitPhoto, portraitDither, portraitASCII} {
+	for _, style := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitPhoto} {
 		for _, rows := range []int{12, 18, 24} {
 			out := renderPortrait(style, rows, termenv.TrueColor, tint)
 			if got := lipgloss.Height(out); got != rows {
@@ -49,9 +49,13 @@ func TestPortraitIsMonochromeInTextColor(t *testing.T) {
 
 func TestPortraitStylesUseTheirGlyphs(t *testing.T) {
 	tint := parseHex("#d4d4d4")
-	dither := renderPortrait(portraitDither, 20, termenv.TrueColor, tint)
-	if !strings.ContainsAny(dither, "⣿⠁⠂⠄⡀⢀") {
-		t.Fatal("dither mode should use braille")
+	dots := renderPortrait(portraitDots, 20, termenv.TrueColor, tint)
+	if !strings.ContainsAny(dots, "⣿⠁⠂⠄⡀⢀") {
+		t.Fatal("dots mode should use braille")
+	}
+	stars := renderPortrait(portraitStars, 20, termenv.TrueColor, tint)
+	if !strings.Contains(stars, "✦") || !strings.Contains(stars, "·") {
+		t.Fatal("stars mode should run from faint points to bright stars")
 	}
 	ascii := renderPortrait(portraitASCII, 20, termenv.Ascii, tint)
 	if strings.Contains(ascii, "[") || !strings.ContainsAny(ascii, "@#%&8") {
@@ -61,7 +65,7 @@ func TestPortraitStylesUseTheirGlyphs(t *testing.T) {
 
 func TestPortraitDegradesWithoutColor(t *testing.T) {
 	// 16-color and plain terminals can't carry a shaded photo: fall back to the
-	// dither, and emit no escape codes at all for Ascii.
+	// dots, and emit no escape codes at all for Ascii.
 	out := renderPortrait(portraitPhoto, 16, termenv.Ascii, [3]uint8{})
 	if strings.Contains(out, "[") {
 		t.Fatal("ascii profile must not emit escape codes")
@@ -72,13 +76,12 @@ func TestPortraitDegradesWithoutColor(t *testing.T) {
 }
 
 func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
-	const blocks = "▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
 	m := testModel() // 120x40
 	m.page = pageHome
-	if m.portrait != portraitSketch || !strings.ContainsAny(m.viewHome(), blocks) {
-		t.Fatal("the sketch should be on the home page by default")
+	if m.portrait != portraitStars || !strings.Contains(m.viewHome(), "portrait") {
+		t.Fatal("the portrait should be on the home page by default")
 	}
-	for _, st := range []portraitStyle{portraitSketch, portraitPhoto, portraitDither, portraitASCII, portraitOff} {
+	for _, st := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitPhoto, portraitOff} {
 		m.portrait = st
 		for _, size := range [][2]int{{80, 24}, {84, 30}, {100, 30}, {120, 40}, {160, 50}} {
 			m.width, m.height = size[0], size[1]
@@ -91,50 +94,9 @@ func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
 			}
 		}
 	}
-	m.portrait, m.width, m.height = portraitSketch, 60, 40
-	if strings.ContainsAny(m.viewHome(), blocks) {
+	m.portrait, m.width, m.height = portraitStars, 60, 40
+	if strings.Contains(m.viewHome(), "portrait") {
 		t.Fatal("portrait should be dropped on a narrow terminal")
-	}
-}
-
-// The sketch has to work for whatever photo is embedded, so check it on a
-// made-up face: a lit oval on black with one dark line across it.
-func TestSketchDrawsOutlineAndFeatures(t *testing.T) {
-	src := &grayImage{w: 320, h: 352, v: make([]float64, 320*352)}
-	for y := 0; y < src.h; y++ {
-		for x := 0; x < src.w; x++ {
-			dx, dy := float64(x-160)/110, float64(y-176)/140
-			if dx*dx+dy*dy < 1 {
-				src.v[y*src.w+x] = 0.7
-			}
-			if y >= 150 && y < 153 && x > 100 && x < 220 {
-				src.v[y*src.w+x] = 0.1
-			}
-		}
-	}
-	grid := renderSketchCells(src, 40, 22)
-	var face, outline, inside int
-	for y, row := range grid {
-		for x, c := range row {
-			switch {
-			case c.ch == ' ':
-			case c.fg == faceTone:
-				face++
-			default:
-				outline++
-			}
-			if y >= 13 && y <= 16 && x >= 14 && x <= 26 && c.ch != ' ' {
-				inside++
-			}
-		}
-	}
-	if face < 10 || outline < 30 || inside != 0 {
-		t.Fatalf("face=%d outline=%d plain skin=%d", face, outline, inside)
-	}
-	for _, c := range grid[0] {
-		if c.ch != ' ' {
-			t.Fatal("the backdrop should stay empty")
-		}
 	}
 }
 
@@ -147,12 +109,15 @@ func TestMoonStandsInForThePortrait(t *testing.T) {
 	if !strings.Contains(m.viewHome(), "'._  _.'") {
 		t.Fatal("the moon should show when the portrait is off")
 	}
+	if !strings.Contains(m.viewHome(), "p portrait") {
+		t.Fatal("home should say how to bring the portrait back")
+	}
 }
 
 func TestPortraitToggleKey(t *testing.T) {
 	m := testModel()
 	m.page = pageHome
-	for _, want := range []portraitStyle{portraitPhoto, portraitDither, portraitASCII, portraitOff, portraitSketch} {
+	for _, want := range []portraitStyle{portraitASCII, portraitDots, portraitPhoto, portraitOff, portraitStars} {
 		next, _ := m.Update(keyMsg("p"))
 		m = next.(model)
 		if m.portrait != want {
@@ -186,7 +151,7 @@ func TestDumpHome(t *testing.T) {
 	if err := os.WriteFile(path+".creations", []byte(c.viewCreations()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, st := range []portraitStyle{portraitSketch, portraitPhoto, portraitDither, portraitASCII, portraitOff} {
+	for _, st := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitPhoto, portraitOff} {
 		m.portrait = st
 		if err := os.WriteFile(path+"."+st.String(), []byte(m.viewHome()), 0o644); err != nil {
 			t.Fatal(err)

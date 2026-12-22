@@ -90,21 +90,14 @@ func init() {
 			m = m.setTheme(arg)
 			return m, "Theme: " + themes[m.themeIndex].name, nil
 		}},
-		{"/portrait", "[style]", "sketch, photo, dither, ascii or off", func(m model, arg string) (model, string, tea.Cmd) {
-			switch strings.ToLower(arg) {
-			case "off":
-				m.portrait = portraitOff
-			case "sketch":
-				m.portrait = portraitSketch
-			case "photo":
-				m.portrait = portraitPhoto
-			case "dither":
-				m.portrait = portraitDither
-			case "ascii":
-				m.portrait = portraitASCII
-			default:
-				m.portrait = (m.portrait + 1) % numPortraitStyles
+		{"/portrait", "[style]", "stars, ascii, dots, photo or off", func(m model, arg string) (model, string, tea.Cmd) {
+			next := (m.portrait + 1) % numPortraitStyles
+			for i, name := range portraitNames {
+				if strings.EqualFold(arg, name) {
+					next = portraitStyle(i)
+				}
 			}
+			m.portrait = next
 			return m, "Portrait: " + m.portrait.String() + " (see it with /home)", nil
 		}},
 		{"/clear", "", "clear the transcript", func(m model, _ string) (model, string, tea.Cmd) {
