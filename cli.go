@@ -13,72 +13,6 @@ import (
 	"github.com/pkg/sftp"
 )
 
-// ── Shared content ────────────────────────────────────────────────────────────
-// Used by both the TUI (main.go) and the non-interactive surfaces below, so the
-// bio/links live in exactly one place.
-
-const (
-	fullName = "Chris Dcosta"
-	email    = "chrisdcosta.work@gmail.com"
-)
-
-const (
-	bioLead  = "is a software engineer focused on backend systems: APIs, data pipelines, realtime features, and the cloud infrastructure they run on."
-	bioWork  = "He has built search, chat, notifications, and event-driven AWS pipelines in TypeScript and Python, on Postgres, Redis, and Neo4j, and is comfortable across the stack in React and Next.js."
-	bioEdu   = "He studied Computer Science, with Honors in AI/ML, at Symbiosis Institute of Technology."
-	bioFocus = "He cares about the parts that are easy to demo and hard to get right: retries, idempotency, privacy boundaries, and migrations."
-)
-
-type contact struct {
-	name, display, url string
-}
-
-// Ordered by what a recruiter or collaborator reaches for first.
-var contacts = []contact{
-	{"Email", email, "mailto:" + email},
-	{"LinkedIn", "linkedin.com/in/chrisdco", "https://www.linkedin.com/in/chrisdco/"},
-	{"GitHub", "github.com/chrisdco", "https://github.com/chrisdco"},
-	{"Website", "chrisdco.vercel.app", "https://chrisdco.vercel.app"},
-	{"X", "x.com/chrisdcodes", "https://x.com/chrisdcodes"},
-	{"Instagram", "instagram.com/chrisdcosta777", "https://instagram.com/chrisdcosta777"},
-}
-
-const (
-	githubUser = "chrisdco"
-	repoURL    = "https://github.com/chrisdco/shh-its-ssh"
-)
-
-type creation struct {
-	name, tech, summary string
-	url                 string   // empty when the repository is private
-	demo                demoKind // playable in the terminal (see demos.go), or demoNone
-}
-
-// where is the project's link as text.
-func (c creation) where() string {
-	if c.url == "" {
-		return "private repository"
-	}
-	return c.url
-}
-
-// creations is curated by hand, in the order chrisdco.vercel.app features
-// them; the live "recently pushed" line under it comes from the GitHub API
-// (see github.go).
-var creations = []creation{
-	{"VimTex", "Next.js · Yjs · Durable Objects", "Realtime collaborative LaTeX editor with Vim keybindings, live KaTeX preview, and an AI assistant that edits the shared document. One SQLite-backed Durable Object per room owns the document, access and expiry.", "https://github.com/chrisdco/VimTex", demoVimTex},
-	{"Incline", "React Native · SQLite · Supabase", "Offline-first strength training app, in alpha on Android with a web companion. On-device SQLite is the source of truth; an outbox syncs to Postgres under row-level security, and a local coach suggests the next weight and reps with a reason for each.", "https://github.com/chrisdco/incline", demoIncline},
-	{"Buds", "React Native · Supabase · MapLibre", "Live maps for small groups: share a room code and watch everyone move. Location updates go client to client over a private channel; the database keeps one last-seen spot per person for late joiners, never the route.", "https://github.com/chrisdco/buds", demoBuds},
-	{"shh-its-ssh", "Go · Wish · Bubble Tea", "This portfolio, served over SSH: live presence, a shared guestbook, playable demos, and files you can grab with scp.", repoURL, demoNone},
-	{"Smart Structuring", "Next.js · FastAPI · Gemini", "Team project turning unstructured documents and images into clean, structured data feeding Informatica IDMC pipelines.", "https://smart-structuring.vercel.app/", demoNone},
-	{"circuit-digitization", "Python · Computer vision", "Research with a team: a deterministic pipeline turning hand-drawn circuit schematics into SPICE netlists, with a human-verified connectivity benchmark. The paper is under review.", "https://github.com/chrisdco/circuit-digitization", demoNone},
-	{"mint", "JavaScript · CRDT", "Logoot-inspired sequence CRDT playground: two clients editing offline, converging on sync. Zero dependencies.", "https://github.com/chrisdco/mint", demoNone},
-	{"devsecops-inic", "Jenkins · K8s · Terraform", "DevSecOps CI/CD pipeline with Jenkins, Docker, Kubernetes, and Terraform on Azure.", "https://github.com/chrisdco/devsecops-inic", demoNone},
-	{"gate", "Java · Spring Boot · Redis", "API gateway with JWT auth and MFA, Redis rate limiting, caching, idempotency keys, and graceful degradation.", "", demoNone},
-	{"twin", "Expo · Supabase · Widgets", "A quieter way to feel close: ambient-presence widgets for two paired people, with custom text end-to-end encrypted.", "", demoNone},
-	{"scribe", "React · Workers · Durable Objects", "Referee for spoken word games: each player's browser transcribes, and one Durable Object per room keeps the score live.", "", demoNone},
-}
-
 // ── Downloadable assets (served read-only over scp) ───────────────────────────
 
 func vCard() string {
@@ -98,12 +32,6 @@ func vCard() string {
 	b.WriteString("NOTE:Software engineer focused on backend systems. You found this over SSH.\r\n")
 	b.WriteString("END:VCARD\r\n")
 	return b.String()
-}
-
-// papers are the publications listed on the website's resume.
-var papers = []struct{ title, venue, url string }{
-	{"Deepfake detection via spatial–temporal deep networks: leveraging CNNs and LSTMs for enhanced accuracy", "Discover Applied Sciences, 2026", "https://doi.org/10.1007/s42452-025-08014-w"},
-	{"Optimizing Text Summarization and Content Tagging: Benchmarking the Performance of Large Language Models against Domain Specialized Architectures", "International Journal of Fuzzy Logic and Intelligent Systems, 2025", "https://www.ijfis.org/journal/view.html?uid=1129"},
 }
 
 func resumeText() string {
@@ -320,6 +248,7 @@ func (h sftpFS) Fileread(req *sftp.Request) (io.ReaderAt, error) {
 func (h sftpFS) Filewrite(*sftp.Request) (io.WriterAt, error) {
 	return nil, sftp.ErrSSHFxPermissionDenied
 }
+
 func (h sftpFS) Filecmd(*sftp.Request) error { return sftp.ErrSSHFxPermissionDenied }
 
 type listerAt []fs.FileInfo

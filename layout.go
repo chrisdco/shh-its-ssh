@@ -1,10 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
 )
 
 // ── Page layout ───────────────────────────────────────────────────────────────
@@ -144,39 +144,59 @@ func fitList(s string, w int) string {
 	return s
 }
 
-// ── Color support ─────────────────────────────────────────────────────────────
-
-// profileFor maps the visitor's $TERM to a color profile. SSH doesn't forward
-// $COLORTERM, so terminals known for truecolor are matched by name.
-func profileFor(term string) termenv.Profile {
-	has := func(names ...string) bool {
-		for _, n := range names {
-			if strings.Contains(term, n) {
-				return true
-			}
-		}
-		return false
-	}
-	switch {
-	case has("truecolor", "24bit", "-direct", "kitty", "ghostty", "alacritty", "wezterm", "foot"):
-		return termenv.TrueColor
-	case has("256color"):
-		return termenv.ANSI256
-	case has("color", "ansi", "xterm", "screen", "tmux", "rxvt", "linux"):
-		return termenv.ANSI
-	default:
-		return termenv.Ascii
-	}
-}
-
 // theme is the active palette, adjusted to what the terminal can show.
 func (m model) theme() theme { return themes[m.themeIndex].on(m.colorProfile()) }
 
-// on picks named colors on 16-color terminals. Left to nearest-match, the muted
-// text turns bright blue there.
-func (t theme) on(p termenv.Profile) theme {
-	if p == termenv.ANSI {
-		t.accent, t.fg, t.dim, t.rule = t.ansi, "7", "8", "8"
+// ── Text ──────────────────────────────────────────────────────────────────────
+func (m model) renderLink(text, url string) string {
+	if url == "" {
+		return text
 	}
-	return t
+	return fmt.Sprintf("\x1b]8;;%s\x1b\\%s\x1b]8;;\x1b\\", url, text)
+}
+
+func (m model) wrapText(text string, width int) string {
+	var res strings.Builder
+	curr := 0
+	for _, w := range strings.Fields(text) {
+		// Break words that could never fit (long URLs, a held-down key).
+		for lipgloss.Width(w) > width {
+			if curr > 0 {
+				res.WriteString("\n")
+				curr = 0
+			}
+			rs := []rune(w)
+			n := len(rs)
+			for n > 1 && lipgloss.Width(string(rs[:n])) > width {
+				n--
+			}
+			res.WriteString(string(rs[:n]))
+			w = string(rs[n:])
+			curr = width
+		}
+		if w == "" {
+			continue
+		}
+		if curr > 0 && curr+1+lipgloss.Width(w) > width {
+			res.WriteString("\n")
+			curr = 0
+		}
+		if curr > 0 {
+			res.WriteString(" ")
+			curr++
+		}
+		res.WriteString(w)
+		curr += lipgloss.Width(w)
+	}
+	return res.String()
+}
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
