@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -353,5 +356,91 @@ func TestPostCooldown(t *testing.T) {
 	}
 	if got := len(m.hub.snapshot().entries); got != 1 {
 		t.Errorf("cooldown should prevent the second post, entries=%d", got)
+	}
+}
+
+// Marks posted at the same moment must all reach the disk: an older snapshot
+// may not be written over a newer one.
+func TestGuestbookSavesEveryMark(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	const people = 12
+	for round := 0; round < 25; round++ {
+		h := newHub(&store{path: filepath.Join(t.TempDir(), "guestbook.json")})
+		var wg sync.WaitGroup
+		for i := 0; i < people; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				h.post(fmt.Sprint(i), "nova", fmt.Sprintf("mark %d", i))
+			}()
+		}
+		wg.Wait()
+		if _, saved := h.store.load(); len(saved) != people {
+			t.Fatalf("round %d: %d of %d marks on disk", round, len(saved), people)
+		}
+	}
+}
+
+// A file that can't be read back is set aside, not overwritten.
+func TestDamagedGuestbookIsKept(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DATA_DIR", dir)
+	file := filepath.Join(dir, "guestbook.json")
+	if err := os.WriteFile(file, []byte(`{"visits": 9, "entr`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newHub(newStore()).post("1.2.3.4", "nova", "hello")
+	if b, err := os.ReadFile(file + ".damaged"); err != nil || !strings.Contains(string(b), `"visits": 9`) {
+		t.Fatalf("the old file should be kept beside the new one: %q, %v", b, err)
+	}
+}
+
+func TestCleanTextDropsInvisibleFormatting(t *testing.T) {
+	if got := cleanText("a\u2066b\u2069c\ufeffd\u061ce", 20); got != "abcde" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestAnimationsRestAndWake(t *testing.T) {
+	demo, _ := testModel().startDemo(demoBuds)
+	home, _ := testModel().goHome()
+	step := func(m model) (model, tea.Cmd) {
+		var msg tea.Msg = tickMsg{m.tickEpoch}
+		if m.page == pageDemo {
+			msg = demoTickMsg{m.tickEpoch}
+		}
+		next, cmd := m.Update(msg)
+		return next.(model), cmd
+	}
+	for name, m := range map[string]model{"home": home, "demo": demo} {
+		m.lastKey = time.Now()
+		if _, cmd := step(m); cmd == nil {
+			t.Fatalf("%s: should animate while someone is there", name)
+		}
+		m.lastKey = time.Now().Add(-restAfter - time.Second)
+		m, cmd := step(m)
+		if cmd != nil || !m.resting {
+			t.Fatalf("%s: should rest once it has been quiet", name)
+		}
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+		m = next.(model)
+		if cmd == nil || m.resting {
+			t.Fatalf("%s: a key should wake it", name)
+		}
+		if name == "home" && m.navIndex != 1 {
+			t.Fatal("the waking key should still do its job")
+		}
+		if _, cmd := step(m); cmd == nil {
+			t.Fatalf("%s: should keep animating after waking", name)
+		}
+	}
+}
+
+func TestPastedMarkStopsAtTheLimit(t *testing.T) {
+	m := testModel()
+	m.page = pageGuestbook
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(strings.Repeat("é", 500))})
+	if n := len([]rune(next.(model).input)); n != maxGuestLen {
+		t.Fatalf("got %d characters, want %d", n, maxGuestLen)
 	}
 }

@@ -14,8 +14,14 @@ One `main` package, split by concern:
 
 | File | What |
 | --- | --- |
-| `main.go` | Model / Update / View, pages, themes, Snake, article reader, server bootstrap |
-| `cli.go` | Shared content (bio, contacts, creations) + CLI commands, plaintext, scp/sftp assets |
+| `main.go` | Model / Update / View, the list pages, connection greeting, server bootstrap |
+| `content.go` | **All the words**: bio, contacts, creations, papers, articles |
+| `home.go` / `sky.go` | Home page layout and boot intro / the name, stars and moon |
+| `article.go` | Markdown reader for Reflections |
+| `guestbook.go` | Guestbook page |
+| `layout.go` / `theme.go` | Page frame and text helpers / palettes and color profiles |
+| `eggs.go` | Konami screen and Snake |
+| `cli.go` | CLI commands, plaintext, scp/sftp assets |
 | `presence.go` | Live hub (presence, guestbook), `teaMiddleware`, per-session `newModel` |
 | `portrait.go` | Monochrome portrait renderer (`assets/portrait.png`) |
 | `console.go` | Claude Code–style console page |
@@ -72,7 +78,7 @@ that hasn't started `Run()` yet would block on its unbuffered message channel. A
 freshly-connected session also pulls an initial snapshot in `Init` (`hubSnapshotCmd`).
 
 **Persistence** (`store.go`): on join/post the visit count + entries are written
-atomically to `$DATA_DIR/guestbook.json` and loaded in `newHub`. With `DATA_DIR`
+(through `hub.save`, which keeps saves in order) atomically to `$DATA_DIR/guestbook.json` and loaded in `newHub`. With `DATA_DIR`
 unset or not writable the store is a no-op (in-memory only) — the app always boots.
 
 **Abuse protection** (`ratelimit.go`): `rateLimitMiddleware` rejects an IP that
@@ -97,8 +103,8 @@ When `body` is empty, `articleMarkdown` generates a stub from the title/summary 
 
 ## Non-interactive surfaces (`cli.go`)
 
-Shared content (bio, `contacts`, `fullName`) lives here so the TUI and the
-non-interactive surfaces stay in sync. `cli.go` provides: the CLI command
+Shared content (`content.go`) feeds both the TUI and these surfaces, so they
+stay in sync. `cli.go` provides: the CLI command
 dispatch (`runCommand`), the plaintext portfolio (`plainPortfolio`), the
 generated downloadable assets (`vCard`, `resumeText`, `cardText`, exposed via
 `buildAssetFS` as an in-memory `fs.FS`), and the SFTP handler.
@@ -113,6 +119,10 @@ Standard Elm architecture: `Init` / `Update(msg) -> (model, cmd)` / `View() -> s
 `pageSecret`.
 
 ### Animation: the tick + epoch pattern
+
+Animations rest after `restAfter` without a key press and `wake` on the next one.
+Every frame sent resets the SSH idle timer, so without the rest a forgotten window
+would hold its session until `maxTimeout`.
 
 `tick(epoch)` schedules a `tickMsg{epoch}` every 100ms. Only the boot and home
 pages animate, so `Update` reschedules the tick **only** while on those pages.
@@ -219,7 +229,7 @@ auth + middleware stack on a loopback port.
 
 - `homeNav()` is computed: **Reflections** only appears once an `article` has a
   `body` (`publishedArticles()`), so stubs never ship.
-- `creations` (in `cli.go`) is curated by hand; `github.go` refreshes the most
+- `creations` (in `content.go`) is curated by hand; `github.go` refreshes the most
   recently pushed public repos hourly (unauthenticated API, 5s timeout, never
   blocks a render) for the Creations footer and `ssh host now`.
 - Rate limits: Railway's TCP proxy hides client IPs, so connections from a

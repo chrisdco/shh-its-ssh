@@ -40,8 +40,8 @@ shipped. Remaining work is **content and distribution**, not core engineering.
 
 ## 4. Keeping the content current
 
-All project text lives in `cli.go` (`creations`, bio, `papers`, contacts) and
-`main.go` (`articles`, the build notes). It should agree with the website's
+All project text lives in `content.go`: bio, contacts, `creations`, `papers` and
+`articles` (the build notes). It should agree with the website's
 `src/features/portfolio/data/` and with each project's own repository.
 
 Last checked against both: **2026-12-22**. When a project's repository is
@@ -78,10 +78,13 @@ Full detail in [`AGENTS.md`](./AGENTS.md). The essentials:
 
 | File | Purpose |
 | --- | --- |
-| `main.go` | TUI: model/update/view, pages, boot, themes, Snake, the Markdown article reader, and the SSH server bootstrap (`main`). |
-| `cli.go` | Non-interactive surface: CLI commands, plaintext portfolio, generated downloadable assets (vCard/resume/card) + SFTP handler. Also the **shared content** (bio, `contacts`, `fullName`). |
+| `content.go` | All the words: bio, contacts, projects, papers, articles. **Start here for content changes.** |
+| `main.go` | Model, key handling, the list pages, and the SSH server bootstrap (`main`). |
+| `home.go`, `article.go`, `guestbook.go`, `eggs.go` | One page (or pair) each. |
+| `theme.go` | Palettes and color-profile detection. |
+| `cli.go` | Commands, plaintext portfolio, generated downloads (vCard/resume/card) and the SFTP handler. |
 | `presence.go` | `hub` (presence + guestbook), `teaMiddleware`, `newModel`. |
-| `layout.go` | Shared page frame: canvas width, header, key hints, list windowing, color-profile detection. |
+| `layout.go` | Shared page frame: canvas width, header, key hints, list windowing, text wrapping. |
 | `sky.go` | Home header: ASCII name, stars, moon. |
 | `portrait.go` | Monochrome portrait styles (stars / ascii / dots / off) from `assets/portrait.png`. |
 | `console.go` | Claude Code–style console page (slash commands, completion, history). |
