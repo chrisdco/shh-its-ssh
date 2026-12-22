@@ -57,7 +57,7 @@ func init() {
 			if !ok {
 				return m, "No project called " + quoteOr(arg, "that") + ". Try /projects.", nil
 			}
-			return m, c.name + "  ·  " + c.tech + "\n\n" + c.summary + "\n\n" + c.url, nil
+			return m, c.name + "  ·  " + c.tech + "\n\n" + c.summary + "\n\n" + c.where(), nil
 		}},
 		{"/demo", "<name>", "play a project demo (" + demoNames() + ")", func(m model, arg string) (model, string, tea.Cmd) {
 			k := demoByName(arg)
@@ -291,7 +291,7 @@ func (m model) submitConsole() (tea.Model, tea.Cmd) {
 	if !found {
 		switch p, ok := findCreation(strings.TrimPrefix(line, "/")); {
 		case ok:
-			out = p.name + "  ·  " + p.tech + "\n\n" + p.summary + "\n\n" + p.url
+			out = p.name + "  ·  " + p.tech + "\n\n" + p.summary + "\n\n" + p.where()
 		case strings.HasPrefix(line, "/"):
 			out = "Unknown command " + name + ". Try /help."
 		default:

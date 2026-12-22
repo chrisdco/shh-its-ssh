@@ -4,12 +4,11 @@ A personal portfolio you visit over **SSH**. No website, no browser — just a
 terminal UI that streams to anyone who connects.
 
 ```
-ssh <your-host>
+ssh -p 16664 shortline.proxy.rlwy.net
 ```
 
-> Replace `<your-host>` with your deployed address (e.g. your Railway-generated
-> domain). If your platform exposes the service on a non-standard port, add
-> `-p <port>`.
+> That is the live one. In the examples below, `<host>` stands for that address;
+> add `-p 16664` to `ssh`, or `-P 16664` to `scp` and `sftp`.
 
 Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet/wish)
 (SSH server), [`bubbletea`](https://github.com/charmbracelet/bubbletea) (TUI), and
@@ -20,8 +19,8 @@ Built with [Charm](https://charm.sh)'s [`wish`](https://github.com/charmbracelet
 - A short animated boot sequence and a connection-aware greeting (it knows your SSH username, client, and the time of day).
 - A live **guestbook** wall with real-time presence — see who else is connected right now and leave a mark everyone sees instantly.
 - **Reflections** render as scrollable, styled Markdown (via [glamour](https://github.com/charmbracelet/glamour)): build notes for the featured projects.
-- ASCII name under a quiet starfield on the landing page, with a crescent moon in windows of about 100 columns or more.
-- A portrait drawn from a photo in the terminal's text color: stars, ASCII or dots (press `p` to switch).
+- ASCII name under a quiet starfield on the landing page, and a crescent moon in wide windows when the portrait is off.
+- A portrait drawn from a photo in the terminal's text color: stars, ASCII or dots (the switcher sits under it, on `p`).
 - A **Claude Code–style console** (press `/` on the home page): a prompt with slash-command completion, history, and a transcript — `/projects`, `/project vimtex`, `/now`, `/theme amber`, `/help`.
 - **Creations** browser with a live "recently pushed" line pulled from the GitHub API.
 - **Playable demos** of the featured projects (enter on a project marked ▸ play, or `/demo <name>`): a Vim-style LaTeX editor with a simulated co-editor (VimTex), a double-progression coach with an offline outbox (Incline), and a meet-up map where steps are relayed and Postgres keeps only one last-seen spot per person (Buds).
@@ -53,7 +52,7 @@ The portfolio also answers like a CLI, so it works from scripts and pipes:
 ```sh
 ssh <host> whoami      # short bio
 ssh <host> social      # contact links
-ssh <host> resume      # plaintext resume
+ssh <host> resume      # plaintext resume with projects, papers and education
 ssh <host> projects    # selected projects
 ssh <host> now        # recently pushed repos (live from GitHub)
 ssh <host> help        # all commands

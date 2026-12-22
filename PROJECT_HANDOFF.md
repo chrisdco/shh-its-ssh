@@ -22,9 +22,7 @@ container.
 ## 2. Current development phase
 
 **Core experience is feature-complete (v1).** All planned creative features have
-shipped and are merged to `main` with green CI. Remaining work is **content,
-distribution, and ops/tooling** — not core engineering. There is **no in-progress
-or uncommitted code** at handoff.
+shipped. Remaining work is **content and distribution**, not core engineering.
 
 ## 3. Completed features
 
@@ -40,20 +38,24 @@ or uncommitted code** at handoff.
 | Theming | `t` cycles palettes always (no longer Konami-gated) | #13 |
 | Hardening | Per-IP connection rate limit + post throttle/cooldown; persistent guestbook + visit counter | #14 |
 
-## 4. In-progress work
+## 4. Keeping the content current
 
-None. Working tree is clean; no open feature branches.
+All project text lives in `cli.go` (`creations`, bio, `papers`, contacts) and
+`main.go` (`articles`, the build notes). It should agree with the website's
+`src/features/portfolio/data/` and with each project's own repository.
 
-## 5. Remaining phases / roadmap (all tracked as issues)
+Last checked against both: **2026-12-22**. When a project's repository is
+private, leave its `url` empty so the app says so instead of linking to a 404.
 
-- **Content** — Creations gallery ([#11](https://github.com/chrisdco/shh-its-ssh/issues/11)), real Reflection essays ([#4](https://github.com/chrisdco/shh-its-ssh/issues/4)).
-- **Distribution** — custom domain ([#15](https://github.com/chrisdco/shh-its-ssh/issues/15)), link from website + GitHub profile ([#16](https://github.com/chrisdco/shh-its-ssh/issues/16)), browser fallback ([#17](https://github.com/chrisdco/shh-its-ssh/issues/17)).
-- **Ops** — stable host key ([#2](https://github.com/chrisdco/shh-its-ssh/issues/2)), Railway persistence volume ([#20](https://github.com/chrisdco/shh-its-ssh/issues/20)), real host in README ([#5](https://github.com/chrisdco/shh-its-ssh/issues/5)).
-- **Tooling** — Dependabot + golangci-lint ([#18](https://github.com/chrisdco/shh-its-ssh/issues/18)), Docker build in CI ([#19](https://github.com/chrisdco/shh-its-ssh/issues/19)).
+## 5. Roadmap
+
+- **Content** — personal essays under Reflections ([#4](https://github.com/chrisdco/shh-its-ssh/issues/4)).
+- **Distribution** — custom domain ([#15](https://github.com/chrisdco/shh-its-ssh/issues/15)), browser fallback ([#17](https://github.com/chrisdco/shh-its-ssh/issues/17)).
 
 ## 6. Open issues & known bugs
 
-No known functional bugs. Open issues: see [the tracker](https://github.com/chrisdco/shh-its-ssh/issues) (#2, #4, #5, #11, #15–#20).
+No known functional bugs. See [the tracker](https://github.com/chrisdco/shh-its-ssh/issues);
+several older issues there describe work that has since shipped.
 
 **Known limitations (by design):**
 - Presence and (without a volume) the guestbook/visit count are **in-memory** and reset on restart. Persistence needs `DATA_DIR` → a mounted volume ([#20](https://github.com/chrisdco/shh-its-ssh/issues/20)).
@@ -109,8 +111,7 @@ ssh -p 23234 localhost help   # CLI mode
 Container: `docker build -t shh . && docker run -p 23234:23234 shh`.
 
 Deploy: any host that runs a container and exposes a raw TCP port (Railway today).
-**The Dockerfile is the source of truth for builds** — Railway uses it, and CI does
-*not* currently build it (see [#19](https://github.com/chrisdco/shh-its-ssh/issues/19)).
+**The Dockerfile is the source of truth for builds**: Railway uses it, and CI builds it too.
 
 ## 10. Environment variables (no secrets here)
 
@@ -119,6 +120,7 @@ Deploy: any host that runs a container and exposes a raw TCP port (Railway today
 | `PORT` | `23234` | TCP listen port (Railway injects this). |
 | `SSH_HOST_KEY` | unset | PEM ed25519 private key for a stable host identity across redeploys. Store as a platform secret. |
 | `DATA_DIR` | unset | Directory for persisting the guestbook + visit count. Point at a mounted volume; unset → in-memory. |
+| `ADMIN_PUBKEY`, `BLOCKED_WORDS`, `GITHUB_LIVE`, `GREETING_TZ` | unset | Moderation, spam filter, GitHub fetch and greeting timezone; see the README. |
 
 ## 11. Dependencies
 
@@ -128,21 +130,6 @@ Go 1.24+. Direct deps (see `go.mod` for exact versions):
 
 ## 12. Technical debt & future improvements
 
-- **CI doesn't build the Docker image** — a `go build` passes while the Dockerfile breaks. This already caused a multi-deploy outage (the `COPY main.go` bug). Add a `docker build` step ([#19](https://github.com/chrisdco/shh-its-ssh/issues/19)).
-- **No linter / dependency automation** — add golangci-lint + Dependabot ([#18](https://github.com/chrisdco/shh-its-ssh/issues/18)).
-- **Rate-limiter map isn't pruned** — bounded by unique IPs seen within the window (fine at portfolio scale); add periodic cleanup if traffic grows.
-- **No guestbook moderation** — only length-capped + throttled; consider a profanity/spam filter before heavy promotion.
+- **No linter in CI** beyond `gofmt` and `go vet`; golangci-lint is still open ([#18](https://github.com/chrisdco/shh-its-ssh/issues/18)).
 - **The TUI can't be reliably e2e-tested over SSH** (static low-volume screens don't flush in headless capture); covered instead by deterministic view-rendering unit tests. Keep that pattern.
 - `articles` holds build notes for VimTex, Incline and Buds; personal essays are still open ([#4](https://github.com/chrisdco/shh-its-ssh/issues/4)).
-
-## 13. Suggested first prompt to resume development
-
-> Read `AGENTS.md` and `PROJECT_HANDOFF.md` first. The SSH portfolio is
-> feature-complete; pick up the **Creations gallery** ([#11](https://github.com/chrisdco/shh-its-ssh/issues/11)). Add a `project`
-> struct and a `projects` slice rendered as a selectable list like Reflections,
-> with `enter` opening a detail view (reuse the glamour Markdown reader), and a
-> couple of placeholder cards the owner can fill in. Add unit tests that render
-> the new views to an Ascii `lipgloss` renderer and assert on text. Verify with
-> `gofmt`, `go vet`, `go test ./...`, and `go build`. Open one focused PR and
-> merge it. Conventions: keep `main.go`/`cli.go`/`presence.go` cohesive, no new
-> non-pure-Go deps, and **no AI attribution in commit messages**.

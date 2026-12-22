@@ -71,7 +71,7 @@ func TestPortraitHasNoEscapesWithoutColor(t *testing.T) {
 func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
 	m := testModel() // 120x40
 	m.page = pageHome
-	if m.portrait != portraitStars || !strings.Contains(m.viewHome(), "p  stars  ascii  dots") {
+	if m.portrait != portraitStars || !strings.Contains(m.viewHome(), "p  stars  ascii  dots  off") {
 		t.Fatal("the portrait should be on the home page by default")
 	}
 	for _, st := range []portraitStyle{portraitStars, portraitASCII, portraitDots, portraitOff} {
@@ -88,7 +88,7 @@ func TestHomeShowsPortraitWhenRoomy(t *testing.T) {
 		}
 	}
 	m.portrait, m.width, m.height = portraitStars, 60, 40
-	if strings.Contains(m.viewHome(), "p  stars  ascii  dots") {
+	if strings.Contains(m.viewHome(), "p  stars  ascii  dots  off") {
 		t.Fatal("portrait should be dropped on a narrow terminal")
 	}
 }

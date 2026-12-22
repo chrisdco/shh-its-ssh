@@ -160,3 +160,40 @@ func TestConsoleHelpKeepsItsColumns(t *testing.T) {
 		t.Fatalf("fitList should drop whole items, got %q", got)
 	}
 }
+
+func TestPrivateProjectsSayWhereInsteadOfLinking(t *testing.T) {
+	m := testModel()
+	m.page = pageCreations
+	private := 0
+	for i, c := range creations {
+		m.createIndex = i
+		v := m.viewCreations()
+		if c.url != "" {
+			continue
+		}
+		private++
+		if !strings.Contains(v, "private repository") {
+			t.Fatalf("%s should say its repository is private", c.name)
+		}
+	}
+	if private == 0 || !strings.Contains(projectsText(), "private repository") {
+		t.Fatal("expected private projects in the plain list too")
+	}
+}
+
+func TestArticlesDontStrandWordsAfterHyphens(t *testing.T) {
+	md := "Create a room, share the six-character code, and see your buds move on a shared map."
+	out := renderMarkdown(md, 66, themes[0], termenv.Ascii)
+	if strings.Contains(out, heldHyphen) || !strings.Contains(out, "six-character") {
+		t.Fatalf("hyphens should come back unchanged:\n%s", out)
+	}
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], "move on") {
+		t.Fatalf("expected two full lines, got %q", lines)
+	}
+}

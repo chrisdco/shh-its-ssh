@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -177,8 +178,9 @@ var articles = []article{
 
 **Vim keybindings. Live LaTeX. Shared buffer. Zero setup.**
 
-Open a room, type TeX the way you'd type in Vim, and watch it render as you go.
-Share the link and everyone edits the same buffer in realtime. No accounts.
+Open a room, type TeX the way you'd type in Vim, and watch it render as you go. Share the link and everyone edits the same buffer in realtime. No accounts.
+
+It began as a fork of [Bosco Chanam's VimTex](https://github.com/boscochanam/VimTex), a scratchpad for one. This version adds the rooms, the history and the AI edits.
 
 ## How it's put together
 
@@ -189,16 +191,14 @@ Share the link and everyone edits the same buffer in realtime. No accounts.
 
 ## Rooms are deliberately short-lived
 
-- Empty rooms on the Node server are garbage-collected after 30 idle minutes. On the public Cloudflare beta, rooms live 30 days.
+- Empty rooms on the Node server are garbage-collected after 30 idle minutes. On the Cloudflare backend, rooms live 30 days.
 - Sharing upgrades a room to capability links: an edit link or a view-only link. Stripping a view capability never grants edit.
 - An optional PIN and an absolute TTL live under room settings.
 - Checkpoints let anyone restore an earlier version for the whole room.
 
 ## Try it here
 
-Creations → VimTex → enter. It's a tiny modal editor with a Unicode stand-in
-for the KaTeX preview, and a simulated collaborator typing into the same buffer.
-Edit around her caret: both edits survive.
+Creations → VimTex → enter. It's a tiny modal editor with a Unicode stand-in for the KaTeX preview, and a simulated collaborator typing into the same buffer. Edit around her caret: both edits survive.
 `,
 	},
 	{
@@ -209,9 +209,7 @@ Edit around her caret: both edits survive.
 
 > The offline coach that tells you the next weight/reps, shows *why*, and knows when to hold. Not another social logger.
 
-Incline is a React Native + Expo app for logging strength training. It's
-pre-alpha and built by one developer. The core loop (onboard, log, finish,
-progress) works locally.
+Incline is a React Native + Expo app for logging strength training, built by one developer. It's in alpha on Android, by invitation, with a web companion for reading and reviewing on the same account.
 
 ## Local first
 
@@ -219,8 +217,7 @@ progress) works locally.
 - **An outbox syncs to Supabase** (Postgres with row-level security, authorised by a Clerk JWT) when the network is there. A badge shows uploads still pending.
 - Coaching suggestions are **recomputed from SQLite, never synced**: they're a function of your history, not data of their own.
 
-Sync is implemented, but it hasn't yet been proven across multiple devices.
-The README says so, and so does this note.
+Sync is built and tested, but it still needs proving across several real phones at once. The README says so, and so does this note.
 
 ## Coaching as plain rules
 
@@ -232,8 +229,7 @@ The coach is pure TypeScript with no model keys in the app:
 
 ## Try it here
 
-Creations → Incline → enter. Log three sets, read the "next time" call and its
-reason, then press o to go offline and watch sets wait in the outbox.
+Creations → Incline → enter. Log three sets, read the "next time" call and its reason, then press o to go offline and watch sets wait in the outbox.
 `,
 	},
 	{
@@ -242,20 +238,15 @@ reason, then press o to go offline and watch sets wait in the outbox.
 		link:    "https://github.com/chrisdco/buds",
 		body: `# Build notes: Buds
 
-Create a room, share the six-character code, and see your buds move on a shared
-map in real time. Converge on a destination, follow a leader, or keep a convoy
-in formation. It's built for about 2–10 people per room.
+Create a room, share the six-character code, and see your buds move on a shared map in real time. Converge on a destination, follow a leader, or keep a convoy in formation. It's built for about 2–10 people per room.
 
 ## The privacy boundary is the architecture
 
-**The steps along the way are never written to the database.** Location ticks fan out client to
-client over a private Supabase Realtime channel for each room. Postgres holds
-only:
+**The steps along the way are never written to the database.** Location ticks fan out client to client over a private Supabase Realtime channel for each room.
 
-- rooms and membership,
-- destinations,
-- one low-frequency "last seen" spot per person, overwritten each time, so late
-  joiners aren't staring at an empty map.
+What Postgres does keep about where you are is one low-frequency "last seen" spot per person, overwritten each time, so late joiners aren't staring at an empty map. It is cleared shortly after the trip ends or you leave.
+
+Your own path, for the recap at the end, stays on your phone. Other people's paths are never kept.
 
 ## An entirely free stack
 
@@ -264,15 +255,13 @@ only:
 | App | Expo / React Native dev builds |
 | Map | MapLibre + OpenFreeMap tiles (no API key) |
 | Realtime, DB, auth | Supabase free tier: Broadcast/Presence, Postgres, anonymous auth |
-| Routing | OpenRouteService, then OSRM, then a straight line |
+| Routing | OpenRouteService, then OSRM, then a straight line, behind a shared cache |
 
-Free Supabase projects pause after seven idle days, so a GitHub Action pings
-the project twice a week.
+Free Supabase projects pause after seven idle days, so a GitHub Action pings the project twice a week.
 
 ## Try it here
 
-Creations → Buds → enter. Walk to the ★ with two friends. The relayed-updates
-counter climbs while Postgres keeps just one last-seen spot for each of you.
+Creations → Buds → enter. Walk to the ★ with two friends. The relayed-updates counter climbs while Postgres keeps just one last-seen spot for each of you.
 `,
 	},
 }
@@ -727,6 +716,9 @@ func (m model) guestMark(e guestEntry) []string {
 
 // ── Views ─────────────────────────────────────────────────────────────────────
 func (m model) renderLink(text, url string) string {
+	if url == "" {
+		return text
+	}
 	return fmt.Sprintf("\x1b]8;;%s\x1b\\%s\x1b]8;;\x1b\\", url, text)
 }
 
@@ -886,7 +878,7 @@ func (m model) homePortrait(room int) (string, int) {
 // portraitSwitcher names the styles, with the current one lit.
 func (m model) portraitSwitcher() string {
 	out := m.styles.body.Render("p")
-	for st := portraitStars; st < portraitOff; st++ {
+	for st := portraitStars; st < numPortraitStyles; st++ {
 		if st == m.portrait {
 			out += "  " + m.styles.name.Render(st.String())
 		} else {
@@ -944,7 +936,7 @@ func (m model) viewCreations() string {
 	if m.createIndex < len(creations) {
 		c := creations[m.createIndex]
 		detail = m.styles.body.Render(m.wrapText(c.summary, w)) + "\n" +
-			m.renderLink(m.styles.dim.Render(strings.TrimPrefix(c.url, "https://")), c.url)
+			m.renderLink(m.styles.dim.Render(strings.TrimPrefix(c.where(), "https://")), c.url)
 	}
 	detailH++ // the link
 	detail += strings.Repeat("\n", max(0, detailH-lipgloss.Height(detail)))
@@ -1040,11 +1032,28 @@ func renderMarkdown(md string, width int, t theme, p termenv.Profile) string {
 	if err != nil {
 		return md
 	}
-	out, err := r.Render(md)
+	out, err := r.Render(holdHyphens(md))
 	if err != nil {
 		return md
 	}
-	return out
+	return strings.ReplaceAll(out, heldHyphen, "-")
+}
+
+// heldHyphen stands in for "-" inside words while glamour wraps. Its wrapper
+// doesn't count a hyphen it could break at, so the line runs one column over
+// and the next pass leaves its last word on a line of its own.
+const heldHyphen = "\u2011"
+
+var wordHyphen = regexp.MustCompile(`(\pL|\pN)-(\pL)`)
+
+func holdHyphens(md string) string {
+	lines := strings.Split(md, "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, "://") { // leave addresses as they are
+			lines[i] = wordHyphen.ReplaceAllString(l, "${1}"+heldHyphen+"${2}")
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // articleStyle is glamour's dark style in the theme's own colors, without the
