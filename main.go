@@ -680,7 +680,8 @@ func main() {
 	fmt.Printf("SSH portfolio listening on port %s\n", p)
 	go func() {
 		if err := s.ListenAndServe(); err != nil && err != ssh.ErrServerClosed {
-			fmt.Println(err)
+			fmt.Println("could not listen:", err)
+			os.Exit(1) // let the host restart us rather than sit here serving nobody
 		}
 	}()
 	<-done
