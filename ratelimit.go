@@ -96,7 +96,7 @@ func rateLimitMiddleware(perIP, shared *limiter) wish.Middleware {
 				l = shared
 			}
 			if !l.allow(ip) {
-				_, _ = fmt.Fprintln(s, "Too many connections from your address — please try again in a minute.")
+				_, _ = fmt.Fprintln(s.Stderr(), "Too many connections from your address — please try again in a minute.")
 				_ = s.Exit(1)
 				return
 			}
