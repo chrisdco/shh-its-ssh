@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/ssh"
+	"github.com/charmbracelet/wish"
 	"github.com/pkg/sftp"
 )
 
@@ -291,19 +292,24 @@ func (h sftpFS) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
 	}
 }
 
-// withSFTP registers a read-only SFTP subsystem serving fsys.
-func withSFTP(fsys fs.FS) ssh.Option {
+// withSFTP registers a read-only SFTP subsystem serving fsys. Subsystems skip the
+// server's middleware, so the ones that should apply are passed in (outermost last).
+func withSFTP(fsys fs.FS, mws ...wish.Middleware) ssh.Option {
 	return func(srv *ssh.Server) error {
 		if srv.SubsystemHandlers == nil {
 			srv.SubsystemHandlers = map[string]ssh.SubsystemHandler{}
 		}
 		h := sftpFS{fsys}
 		handlers := sftp.Handlers{FileGet: h, FilePut: h, FileCmd: h, FileList: h}
-		srv.SubsystemHandlers["sftp"] = func(s ssh.Session) {
+		serve := func(s ssh.Session) {
 			server := sftp.NewRequestServer(s, handlers)
 			defer server.Close()
 			_ = server.Serve()
 		}
+		for _, mw := range mws {
+			serve = mw(serve)
+		}
+		srv.SubsystemHandlers["sftp"] = serve
 		return nil
 	}
 }

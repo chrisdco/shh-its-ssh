@@ -29,6 +29,7 @@ One `main` package, split by concern:
 | `card.go` | Contact card + QR code (MECARD) |
 | `admin.go` | Guestbook moderation (admin key) + spam filter |
 | `github.go` | Hourly "recently pushed" fetch |
+| `guard.go` | Per-connection limits, panic recovery, log cleaning |
 | `ratelimit.go` / `store.go` | Abuse limits / guestbook persistence |
 | `tools/portrait` | Makes the portrait asset from a photo (dev-only, not in the image) |
 
@@ -40,7 +41,8 @@ Tests sit next to what they cover (`main_test.go`, `portrait_test.go`,
 `main()` starts a `wish` server. A session is routed by its shape (middleware
 stack, outermost first):
 
-1. `logging` — logs each connection.
+0. `sessionGuard` (`guard.go`) — a panic ends one session, not the server.
+1. `logging` — logs each connection, then `rateLimitMiddleware`.
 2. `scp` — if the command is an scp transfer, serve it read-only from the
    in-memory asset FS; otherwise fall through.
 3. `adminMiddleware` (`admin.go`) — `ssh host admin …` from the `$ADMIN_PUBKEY`
@@ -54,7 +56,8 @@ stack, outermost first):
    quit), and registers the program with the hub for the connection's lifetime.
 
 Separately, an **SFTP subsystem** (`withSFTP`, `cli.go`) serves the same asset FS
-read-only, so modern `scp` (which speaks SFTP by default), `scp -O` (legacy SCP
+read-only and is handed the same guard, logging and rate limit (subsystems skip
+the middleware stack), so modern `scp` (which speaks SFTP by default), `scp -O` (legacy SCP
 via the middleware), and `sftp` all work. There is no `activeterm` — the routing
 above subsumes it.
 
@@ -87,6 +90,10 @@ larger `sharedConnsPerMin`, see Content plumbing); `hub.post` throttles posts pe
 key (`postsPerMin`); the model enforces a per-session `postCooldown`. `limiter` is
 a generic per-key sliding window reused for both, and sweeps stale keys past
 `maxTrackedKeys`.
+
+`guard.go` bounds a single client: command length, bytes sent per connection,
+claimed window size (use `windowSize`, never `pty.Window` directly), and a hard
+close just after `maxTimeout`.
 
 The model handles `hubMsg` by storing the snapshot in `m.presence`; the home
 screen shows a live count and `pageGuestbook` renders the wall + a text input

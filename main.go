@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"strings"
@@ -645,28 +646,34 @@ func main() {
 	// Guestbook moderation over SSH for the holder of $ADMIN_PUBKEY (admin.go).
 	admin := adminKeyFromEnv()
 
+	// Every session passes through these first; SFTP needs them passed in.
+	gate := []wish.Middleware{
+		rateLimitMiddleware(connLimiter, sharedLimiter),     // reject IPs that connect too often
+		lm.MiddlewareWithLogger(cleanLogger{log.Default()}), // logging
+		sessionGuard, // panics and leaks stay inside one session (outermost)
+	}
+
 	opts := []ssh.Option{
 		wish.WithAddress(fmt.Sprintf("%s:%s", host, p)),
 		wish.WithHostKeyPath(".ssh/term_info_ed25519"),
 		wish.WithIdleTimeout(idleTimeout),
 		wish.WithMaxTimeout(maxTimeout),
-		withSFTP(assetFS), // read-only SFTP so modern `scp`/`sftp` work
+		withConnLimits(maxTimeout + time.Minute),
+		withSFTP(assetFS, gate...), // read-only SFTP so modern `scp`/`sftp` work
 	}
 	if admin != nil {
 		// Still open to everyone, but now the server learns which key a client used.
 		opts = append(opts, withOpenAuth()...)
 	}
 	opts = append(opts,
-		wish.WithMiddleware(
+		wish.WithMiddleware(append([]wish.Middleware{
 			// Innermost: the interactive TUI (PTY + no command). teaMiddleware
 			// builds the per-session model and registers it with the hub.
 			teaMiddleware(h),
 			cliMiddleware,             // `ssh host <cmd>` and pipes → plaintext
 			adminMiddleware(h, admin), // `ssh host admin …`, admin key only
 			scp.Middleware(scp.NewFSReadHandler(assetFS), nil), // `scp host:file .` downloads (read-only)
-			rateLimitMiddleware(connLimiter, sharedLimiter),    // reject IPs that connect too often
-			lm.Middleware(), // logging (outermost)
-		),
+		}, gate...)...),
 	)
 	s, err := wish.NewServer(opts...)
 	if err != nil {
@@ -680,7 +687,8 @@ func main() {
 	fmt.Printf("SSH portfolio listening on port %s\n", p)
 	go func() {
 		if err := s.ListenAndServe(); err != nil && err != ssh.ErrServerClosed {
-			fmt.Println(err)
+			fmt.Println("could not listen:", err)
+			os.Exit(1) // let the host restart us rather than sit here serving nobody
 		}
 	}()
 	<-done
