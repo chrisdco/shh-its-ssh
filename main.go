@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"strings"
@@ -647,8 +648,9 @@ func main() {
 
 	// Every session passes through these first; SFTP needs them passed in.
 	gate := []wish.Middleware{
-		rateLimitMiddleware(connLimiter, sharedLimiter), // reject IPs that connect too often
-		lm.Middleware(), // logging (outermost)
+		rateLimitMiddleware(connLimiter, sharedLimiter),     // reject IPs that connect too often
+		lm.MiddlewareWithLogger(cleanLogger{log.Default()}), // logging
+		sessionGuard, // panics and leaks stay inside one session (outermost)
 	}
 
 	opts := []ssh.Option{
@@ -656,6 +658,7 @@ func main() {
 		wish.WithHostKeyPath(".ssh/term_info_ed25519"),
 		wish.WithIdleTimeout(idleTimeout),
 		wish.WithMaxTimeout(maxTimeout),
+		withConnLimits(maxTimeout + time.Minute),
 		withSFTP(assetFS, gate...), // read-only SFTP so modern `scp`/`sftp` work
 	}
 	if admin != nil {

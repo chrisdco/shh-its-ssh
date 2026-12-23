@@ -180,7 +180,7 @@ func greetLocation() *time.Location {
 // greeting, a forced color profile, and a hub handle for live presence.
 func newModel(s ssh.Session, pty ssh.Pty, h *hub) model {
 	m := initialModel()
-	m.width, m.height = pty.Window.Width, pty.Window.Height
+	m.width, m.height = windowSize(pty.Window)
 	m.guestName = greetingName(s)
 	m.greetWord = greetWord(time.Now().In(greetLocation()))
 	m.clientHint = clientHint(s, pty)
@@ -222,7 +222,8 @@ func teaMiddleware(h *hub) wish.Middleware {
 							winCh = nil
 							continue
 						}
-						p.Send(tea.WindowSizeMsg{Width: w.Width, Height: w.Height})
+						width, height := windowSize(w)
+						p.Send(tea.WindowSizeMsg{Width: width, Height: height})
 					}
 				}
 			}()
