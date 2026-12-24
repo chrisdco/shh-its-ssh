@@ -658,7 +658,7 @@ func main() {
 		wish.WithHostKeyPath(".ssh/term_info_ed25519"),
 		wish.WithIdleTimeout(idleTimeout),
 		wish.WithMaxTimeout(maxTimeout),
-		withConnLimits(maxTimeout + time.Minute),
+		withConnLimits(maxTimeout+time.Minute, newLobby(sessionGrace, maxWaiting)),
 		withSFTP(assetFS, gate...), // read-only SFTP so modern `scp`/`sftp` work
 	}
 	if admin != nil {

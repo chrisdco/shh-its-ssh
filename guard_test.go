@@ -23,6 +23,22 @@ import (
 // opens a connection to it.
 func serveSSH(t *testing.T, opts ...ssh.Option) (*ssh.Server, func() *gossh.Client) {
 	t.Helper()
+	srv, addr := listenSSH(t, opts...)
+	return srv, func() *gossh.Client {
+		t.Helper()
+		c, err := gossh.Dial("tcp", addr, &gossh.ClientConfig{
+			User: "nova", HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		})
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+}
+
+func listenSSH(t *testing.T, opts ...ssh.Option) (*ssh.Server, string) {
+	t.Helper()
 	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -41,17 +57,7 @@ func serveSSH(t *testing.T, opts ...ssh.Option) (*ssh.Server, func() *gossh.Clie
 	}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return srv, func() *gossh.Client {
-		t.Helper()
-		c, err := gossh.Dial("tcp", l.Addr().String(), &gossh.ClientConfig{
-			User: "nova", HostKeyCallback: gossh.InsecureIgnoreHostKey(),
-		})
-		if err != nil {
-			t.Fatalf("dial: %v", err)
-		}
-		t.Cleanup(func() { _ = c.Close() })
-		return c
-	}
+	return srv, l.Addr().String()
 }
 
 func newSession(t *testing.T, c *gossh.Client) *gossh.Session {
@@ -80,7 +86,7 @@ func TestPanicEndsOnlyThatSession(t *testing.T) {
 }
 
 func TestOverlongCommandIsRefused(t *testing.T) {
-	_, dial := serveSSH(t, withConnLimits(time.Minute), wish.WithMiddleware(cliMiddleware))
+	_, dial := serveSSH(t, withConnLimits(time.Minute, newLobby(time.Minute, 10)), wish.WithMiddleware(cliMiddleware))
 	c := dial()
 	if err := newSession(t, c).Run(strings.Repeat("a", maxCommandLen+1)); err == nil {
 		t.Fatal("an over-long command should be refused")
@@ -91,7 +97,7 @@ func TestOverlongCommandIsRefused(t *testing.T) {
 }
 
 func TestConnectionInputIsBounded(t *testing.T) {
-	_, dial := serveSSH(t, withConnLimits(time.Minute), wish.WithMiddleware(cliMiddleware))
+	_, dial := serveSSH(t, withConnLimits(time.Minute, newLobby(time.Minute, 10)), wish.WithMiddleware(cliMiddleware))
 	s := newSession(t, dial())
 	env := gossh.Marshal(struct{ K, V string }{"K", strings.Repeat("x", 100_000)})
 	for sent := 0; sent <= 2*maxInbound; sent += len(env) {
@@ -183,7 +189,7 @@ func TestStuckConnectionIsClosedAtTheTimeLimit(t *testing.T) {
 		}
 		return nil
 	}
-	_, dial := serveSSH(t, withConnLimits(time.Second), notify, wish.WithMiddleware(cliMiddleware, sessionGuard))
+	_, dial := serveSSH(t, withConnLimits(time.Second, newLobby(time.Second, 10)), notify, wish.WithMiddleware(cliMiddleware, sessionGuard))
 	c := dial()
 	s := openPTY(t, c)
 	go func() {
@@ -241,7 +247,7 @@ func TestOneConnectionLeavesRoomForOthersAtItsAddress(t *testing.T) {
 
 // Keys are free up to a burst and then handled at a steady rate.
 func TestKeysArePaced(t *testing.T) {
-	_, dial := serveSSH(t, withConnLimits(time.Minute),
+	_, dial := serveSSH(t, withConnLimits(time.Minute, newLobby(time.Minute, 10)),
 		wish.WithMiddleware(teaMiddleware(newHub(newStore()))))
 	run := func(keys int) time.Duration {
 		s := openPTY(t, dial())
@@ -272,5 +278,89 @@ func TestPacerLeavesVisitorsAlone(t *testing.T) {
 	}
 	if d := time.Since(p.spent); d < time.Second {
 		t.Errorf("a held-down key used up the burst: %v left", d)
+	}
+}
+
+// dialTCP connects without speaking SSH. The channel closes when the server
+// hangs up.
+func dialTCP(t *testing.T, addr string) <-chan struct{} {
+	t.Helper()
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if _, err := c.Read(make([]byte, 1)); err != nil { // the server's greeting
+		t.Fatal(err)
+	}
+	gone := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, c); close(gone) }()
+	return gone
+}
+
+func waitGone(t *testing.T, gone <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-gone:
+	case <-time.After(3 * time.Second):
+		t.Fatal(what)
+	}
+}
+
+func TestConnectionsWithoutASessionAreLimited(t *testing.T) {
+	many := newLimiter(100, time.Minute)
+	_, addr := listenSSH(t, withConnLimits(time.Minute, newLobby(time.Minute, 3)),
+		wish.WithMiddleware(cliMiddleware, rateLimitMiddleware(many, many)))
+	first, second := dialTCP(t, addr), dialTCP(t, addr)
+
+	// Visitors come and go, and stay, without being held up or using a place.
+	visitors := []*gossh.Client{}
+	for range 6 {
+		c, err := gossh.Dial("tcp", addr, &gossh.ClientConfig{User: "nova", HostKeyCallback: gossh.InsecureIgnoreHostKey()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if err := newSession(t, c).Run("whoami"); err != nil {
+			t.Fatal(err)
+		}
+		visitors = append(visitors, c)
+	}
+	select {
+	case <-first:
+		t.Fatal("a connection was dropped with places left")
+	default:
+	}
+
+	dialTCP(t, addr)
+	dialTCP(t, addr)
+	waitGone(t, first, "the oldest connection should make room")
+	select {
+	case <-second:
+		t.Fatal("only the oldest should go")
+	default:
+	}
+	for _, c := range visitors {
+		if err := newSession(t, c).Run("whoami"); err != nil {
+			t.Fatal("a visitor with a session was dropped:", err)
+		}
+	}
+}
+
+func TestConnectionMustStartASessionInTime(t *testing.T) {
+	many := newLimiter(100, time.Minute)
+	_, addr := listenSSH(t, withConnLimits(time.Minute, newLobby(300*time.Millisecond, 10)),
+		wish.WithMiddleware(cliMiddleware, rateLimitMiddleware(many, many)))
+	c, err := gossh.Dial("tcp", addr, &gossh.ClientConfig{User: "nova", HostKeyCallback: gossh.InsecureIgnoreHostKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := newSession(t, c).Run("whoami"); err != nil {
+		t.Fatal(err)
+	}
+	waitGone(t, dialTCP(t, addr), "a connection that never starts a session should be closed")
+	if err := newSession(t, c).Run("whoami"); err != nil {
+		t.Fatal("a visitor with a session was dropped:", err)
 	}
 }

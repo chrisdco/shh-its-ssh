@@ -102,6 +102,7 @@ func rateLimitMiddleware(perIP, shared *limiter) wish.Middleware {
 				_ = s.Exit(1)
 				return
 			}
+			sessionStarted(s)
 			next(s)
 		}
 	}

@@ -94,7 +94,9 @@ a generic per-key sliding window reused for both, and sweeps stale keys past
 
 `guard.go` bounds a single client (and `maxOpenFiles` an SFTP session): command length, bytes sent per connection,
 claimed window size (use `windowSize`, never `pty.Window` directly), how fast key
-presses and resizes are handled (`pacer`), and a hard close just after `maxTimeout`.
+presses and resizes are handled (`pacer`), how long and how many connections may
+wait without starting a session (`lobby`; `rateLimitMiddleware` lets them out), and
+a hard close just after `maxTimeout`.
 
 The model handles `hubMsg` by storing the snapshot in `m.presence`; the home
 screen shows a live count and `pageGuestbook` renders the wall + a text input

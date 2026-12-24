@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +36,12 @@ const (
 	keyBurst   = 1024
 	// resizeCost is what one window change counts for, in bytes of key presses.
 	resizeCost = 4
+	// sessionGrace is how long a new connection has to start a session. It leaves
+	// time to answer "are you sure you want to continue connecting?".
+	sessionGrace = 2 * time.Minute
+	// maxWaiting is how many connections may be in that state at once. Past it
+	// the oldest makes room, so new visitors always get in.
+	maxWaiting = 256
 )
 
 // windowSize is the client's window, cut to a size worth drawing for.
@@ -43,17 +50,19 @@ func windowSize(w ssh.Window) (width, height int) {
 }
 
 // withConnLimits refuses over-long commands before anything parses them, and
-// drops a connection that has sent more than maxInbound or outlived life. The
+// drops a connection that has sent more than maxInbound, outlived life, or stayed
+// in the lobby without starting a session. The
 // server's own MaxTimeout is a read deadline, which a stuck session never reaches.
-func withConnLimits(life time.Duration) ssh.Option {
+func withConnLimits(life time.Duration, waiting *lobby) ssh.Option {
 	return func(srv *ssh.Server) error {
 		srv.SessionRequestCallback = func(s ssh.Session, _ string) bool {
 			return len(s.RawCommand()) <= maxCommandLen
 		}
 		srv.ConnCallback = func(ctx ssh.Context, c net.Conn) net.Conn {
-			lc := &limitedConn{Conn: c, left: maxInbound}
+			lc := &limitedConn{Conn: c, left: maxInbound, waiting: waiting}
 			lc.expire = time.AfterFunc(life, func() { _ = c.Close() })
 			ctx.SetValue(connKey{}, lc)
+			waiting.enter(lc)
 			return lc
 		}
 		return nil
@@ -66,9 +75,10 @@ var errTooMuchInput = errors.New("client sent too much data")
 // single read loop calls Read, so left needs no lock.
 type limitedConn struct {
 	net.Conn
-	left   int
-	expire *time.Timer
-	keys   pacer
+	left    int
+	expire  *time.Timer
+	keys    pacer
+	waiting *lobby
 }
 
 // connKey finds a session's limitedConn in its context.
@@ -85,7 +95,58 @@ func (c *limitedConn) Read(b []byte) (int, error) {
 
 func (c *limitedConn) Close() error {
 	c.expire.Stop()
+	c.waiting.leave(c)
 	return c.Conn.Close()
+}
+
+// lobby holds the connections that have not started a session, oldest first.
+type lobby struct {
+	mu    sync.Mutex
+	conns []*limitedConn
+	grace time.Duration
+	max   int
+}
+
+func newLobby(grace time.Duration, max int) *lobby {
+	return &lobby{grace: grace, max: max}
+}
+
+func (l *lobby) enter(c *limitedConn) {
+	time.AfterFunc(l.grace, func() {
+		if l.leave(c) {
+			_ = c.Conn.Close()
+		}
+	})
+	l.mu.Lock()
+	l.conns = append(l.conns, c)
+	var oldest *limitedConn
+	if len(l.conns) > l.max {
+		oldest = l.conns[0]
+		l.conns = slices.Delete(l.conns, 0, 1)
+	}
+	l.mu.Unlock()
+	if oldest != nil {
+		_ = oldest.Conn.Close()
+	}
+}
+
+// leave takes c out and reports whether it was still waiting.
+func (l *lobby) leave(c *limitedConn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.Index(l.conns, c)
+	if i < 0 {
+		return false
+	}
+	l.conns = slices.Delete(l.conns, i, i+1)
+	return true
+}
+
+// sessionStarted lets a session's connection out of the lobby.
+func sessionStarted(s ssh.Session) {
+	if c, ok := s.Context().Value(connKey{}).(*limitedConn); ok {
+		c.waiting.leave(c)
+	}
 }
 
 // pacer holds input to keysPerSec. All sessions on a connection share one.
