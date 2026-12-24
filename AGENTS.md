@@ -92,7 +92,7 @@ key (`postsPerMin`); the model enforces a per-session `postCooldown`. `limiter` 
 a generic per-key sliding window reused for both, and sweeps stale keys past
 `maxTrackedKeys`.
 
-`guard.go` bounds a single client: command length, bytes sent per connection,
+`guard.go` bounds a single client (and `maxOpenFiles` an SFTP session): command length, bytes sent per connection,
 claimed window size (use `windowSize`, never `pty.Window` directly), how fast key
 presses and resizes are handled (`pacer`), and a hard close just after `maxTimeout`.
 
