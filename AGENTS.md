@@ -76,8 +76,9 @@ and entries are persisted (see below).
 
 `teaMiddleware` calls `hub.join(p)` before running the program and `hub.leave(p)`
 after. Any change (join/leave/post) calls `hub.broadcast`, which sends a `hubMsg`
-snapshot to every program. Sends run in their own goroutines because a program
-that hasn't started `Run()` yet would block on its unbuffered message channel. A
+snapshot to every program. Each program has one `feed` goroutine and at most one
+waiting snapshot, the newest, because a send blocks while the program is busy or
+hasn't started `Run()` yet. A
 freshly-connected session also pulls an initial snapshot in `Init` (`hubSnapshotCmd`).
 
 **Persistence** (`store.go`): on join/post the visit count + entries are written
