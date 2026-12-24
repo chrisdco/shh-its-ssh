@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/ssh"
@@ -26,6 +28,13 @@ const (
 	// padded to the width, so a made-up one would cost real memory.
 	maxCols = 1000
 	maxRows = 1000
+	// keysPerSec is how many bytes of key presses one connection has handled a
+	// second, after a first keyBurst that covers typing ahead and pasting. Every
+	// key redraws the page; a held-down arrow key sends about 100 bytes a second.
+	keysPerSec = 256
+	keyBurst   = 1024
+	// resizeCost is what one window change counts for, in bytes of key presses.
+	resizeCost = 4
 )
 
 // windowSize is the client's window, cut to a size worth drawing for.
@@ -41,9 +50,10 @@ func withConnLimits(life time.Duration) ssh.Option {
 		srv.SessionRequestCallback = func(s ssh.Session, _ string) bool {
 			return len(s.RawCommand()) <= maxCommandLen
 		}
-		srv.ConnCallback = func(_ ssh.Context, c net.Conn) net.Conn {
+		srv.ConnCallback = func(ctx ssh.Context, c net.Conn) net.Conn {
 			lc := &limitedConn{Conn: c, left: maxInbound}
 			lc.expire = time.AfterFunc(life, func() { _ = c.Close() })
+			ctx.SetValue(connKey{}, lc)
 			return lc
 		}
 		return nil
@@ -58,7 +68,11 @@ type limitedConn struct {
 	net.Conn
 	left   int
 	expire *time.Timer
+	keys   pacer
 }
+
+// connKey finds a session's limitedConn in its context.
+type connKey struct{}
 
 func (c *limitedConn) Read(b []byte) (int, error) {
 	if c.left <= 0 {
@@ -72,6 +86,50 @@ func (c *limitedConn) Read(b []byte) (int, error) {
 func (c *limitedConn) Close() error {
 	c.expire.Stop()
 	return c.Conn.Close()
+}
+
+// pacer holds input to keysPerSec. All sessions on a connection share one.
+type pacer struct {
+	mu    sync.Mutex
+	spent time.Time // when the input so far is paid for
+}
+
+// wait blocks until n more bytes of input are due.
+func (p *pacer) wait(ctx context.Context, n int) {
+	const perByte = time.Second / keysPerSec
+	p.mu.Lock()
+	if full := time.Now().Add(-keyBurst * perByte); p.spent.Before(full) {
+		p.spent = full
+	}
+	p.spent = p.spent.Add(time.Duration(n) * perByte)
+	d := time.Until(p.spent)
+	p.mu.Unlock()
+	if d <= 0 {
+		return
+	}
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
+}
+
+func pacerOf(s ssh.Session) *pacer {
+	if c, ok := s.Context().Value(connKey{}).(*limitedConn); ok {
+		return &c.keys
+	}
+	return &pacer{}
+}
+
+// pacedInput is a session's key presses, held to its connection's pace.
+type pacedInput struct {
+	ssh.Session
+	pace *pacer
+}
+
+func (in pacedInput) Read(b []byte) (int, error) {
+	n, err := in.Session.Read(b)
+	in.pace.wait(in.Context(), n)
+	return n, err
 }
 
 // sessionGuard wraps every session, outermost. It ends a session whose handler

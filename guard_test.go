@@ -238,3 +238,39 @@ func TestOneConnectionLeavesRoomForOthersAtItsAddress(t *testing.T) {
 		t.Fatal("the address as a whole should still have a limit")
 	}
 }
+
+// Keys are free up to a burst and then handled at a steady rate.
+func TestKeysArePaced(t *testing.T) {
+	_, dial := serveSSH(t, withConnLimits(time.Minute),
+		wish.WithMiddleware(teaMiddleware(newHub(newStore()))))
+	run := func(keys int) time.Duration {
+		s := openPTY(t, dial())
+		s.Stdin = strings.NewReader(strings.Repeat("\x1b[A", keys) + "q")
+		start := time.Now()
+		if err := s.Shell(); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Wait()
+		return time.Since(start)
+	}
+	if d := run((keyBurst + keysPerSec) / 3); d < 900*time.Millisecond {
+		t.Errorf("a second's worth of keys past the burst took %v", d)
+	}
+}
+
+func TestPacerLeavesVisitorsAlone(t *testing.T) {
+	var p pacer
+	start := time.Now()
+	p.wait(context.Background(), keyBurst-50) // a paste
+	if d := time.Since(start); d > 100*time.Millisecond {
+		t.Errorf("a paste within the burst waited %v", d)
+	}
+	p = pacer{}
+	for range 30 { // a held-down arrow key, ten times faster than it repeats
+		p.wait(context.Background(), 3)
+		time.Sleep(3 * time.Millisecond)
+	}
+	if d := time.Since(p.spent); d < time.Second {
+		t.Errorf("a held-down key used up the burst: %v left", d)
+	}
+}

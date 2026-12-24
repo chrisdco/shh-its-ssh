@@ -207,8 +207,9 @@ func teaMiddleware(h *hub) wish.Middleware {
 				next(s)
 				return
 			}
+			pace := pacerOf(s)
 			p := tea.NewProgram(newModel(s, pty, h),
-				tea.WithInput(s), tea.WithOutput(s), tea.WithAltScreen())
+				tea.WithInput(pacedInput{s, pace}), tea.WithOutput(s), tea.WithAltScreen())
 
 			ctx, cancel := context.WithCancel(s.Context())
 			go func() {
@@ -222,6 +223,7 @@ func teaMiddleware(h *hub) wish.Middleware {
 							winCh = nil
 							continue
 						}
+						pace.wait(ctx, resizeCost)
 						width, height := windowSize(w)
 						p.Send(tea.WindowSizeMsg{Width: width, Height: height})
 					}

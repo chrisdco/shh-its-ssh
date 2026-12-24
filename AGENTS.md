@@ -93,8 +93,8 @@ a generic per-key sliding window reused for both, and sweeps stale keys past
 `maxTrackedKeys`.
 
 `guard.go` bounds a single client: command length, bytes sent per connection,
-claimed window size (use `windowSize`, never `pty.Window` directly), and a hard
-close just after `maxTimeout`.
+claimed window size (use `windowSize`, never `pty.Window` directly), how fast key
+presses and resizes are handled (`pacer`), and a hard close just after `maxTimeout`.
 
 The model handles `hubMsg` by storing the snapshot in `m.presence`; the home
 screen shows a live count and `pageGuestbook` renders the wall + a text input
