@@ -1,11 +1,12 @@
 package main
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"strings"
+	"sync/atomic"
 	"testing/fstest"
 	"time"
 
@@ -229,7 +230,26 @@ func cliMiddleware(next ssh.Handler) ssh.Handler {
 // `sftp` always does. This serves the same in-memory asset FS read-only so all
 // of `scp host:f .`, `scp -O host:f .`, and `sftp host` work.
 
-type sftpFS struct{ fsys fs.FS }
+// maxOpenFiles is how many files and folders one SFTP session may hold open.
+// Clients open a handful at a time.
+const maxOpenFiles = 64
+
+// sftpFS serves one session.
+type sftpFS struct {
+	fsys fs.FS
+	open atomic.Int32
+}
+
+var errTooManyFiles = errors.New("too many open files")
+
+// take claims a place for an open file; the handle's Close gives it back.
+func (h *sftpFS) take() error {
+	if h.open.Add(1) > maxOpenFiles {
+		h.open.Add(-1)
+		return errTooManyFiles
+	}
+	return nil
+}
 
 func sftpPath(p string) string {
 	if p = strings.TrimPrefix(p, "/"); p == "" {
@@ -238,19 +258,37 @@ func sftpPath(p string) string {
 	return p
 }
 
-func (h sftpFS) Fileread(req *sftp.Request) (io.ReaderAt, error) {
-	b, err := fs.ReadFile(h.fsys, sftpPath(req.Filepath))
+// openFile reads straight from the asset, which every session shares.
+type openFile struct {
+	io.ReaderAt
+	fs *sftpFS
+}
+
+func (f openFile) Close() error {
+	f.fs.open.Add(-1)
+	return nil
+}
+
+func (h *sftpFS) Fileread(req *sftp.Request) (io.ReaderAt, error) {
+	f, err := h.fsys.Open(sftpPath(req.Filepath))
 	if err != nil {
 		return nil, err
 	}
-	return bytes.NewReader(b), nil
+	r, ok := f.(io.ReaderAt) // folders are not
+	if !ok {
+		return nil, sftp.ErrSSHFxFailure
+	}
+	if err := h.take(); err != nil {
+		return nil, err
+	}
+	return openFile{r, h}, nil
 }
 
-func (h sftpFS) Filewrite(*sftp.Request) (io.WriterAt, error) {
+func (h *sftpFS) Filewrite(*sftp.Request) (io.WriterAt, error) {
 	return nil, sftp.ErrSSHFxPermissionDenied
 }
 
-func (h sftpFS) Filecmd(*sftp.Request) error { return sftp.ErrSSHFxPermissionDenied }
+func (h *sftpFS) Filecmd(*sftp.Request) error { return sftp.ErrSSHFxPermissionDenied }
 
 type listerAt []fs.FileInfo
 
@@ -265,7 +303,18 @@ func (l listerAt) ListAt(out []fs.FileInfo, off int64) (int, error) {
 	return n, nil
 }
 
-func (h sftpFS) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
+// openDir is a folder listing that counts as an open file.
+type openDir struct {
+	listerAt
+	fs *sftpFS
+}
+
+func (d openDir) Close() error {
+	d.fs.open.Add(-1)
+	return nil
+}
+
+func (h *sftpFS) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
 	switch req.Method {
 	case "List":
 		entries, err := fs.ReadDir(h.fsys, sftpPath(req.Filepath))
@@ -280,7 +329,10 @@ func (h sftpFS) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
 			}
 			infos = append(infos, info)
 		}
-		return listerAt(infos), nil
+		if err := h.take(); err != nil {
+			return nil, err
+		}
+		return openDir{infos, h}, nil
 	case "Stat":
 		info, err := fs.Stat(h.fsys, sftpPath(req.Filepath))
 		if err != nil {
@@ -299,9 +351,9 @@ func withSFTP(fsys fs.FS, mws ...wish.Middleware) ssh.Option {
 		if srv.SubsystemHandlers == nil {
 			srv.SubsystemHandlers = map[string]ssh.SubsystemHandler{}
 		}
-		h := sftpFS{fsys}
-		handlers := sftp.Handlers{FileGet: h, FilePut: h, FileCmd: h, FileList: h}
 		serve := func(s ssh.Session) {
+			h := &sftpFS{fsys: fsys}
+			handlers := sftp.Handlers{FileGet: h, FilePut: h, FileCmd: h, FileList: h}
 			server := sftp.NewRequestServer(s, handlers)
 			defer server.Close()
 			_ = server.Serve()
