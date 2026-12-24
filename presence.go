@@ -150,7 +150,7 @@ func presenceLine(n int) string {
 	}
 }
 
-// postKey is the guestbook throttle key: the visitor's IP, or — when the IP is
+// postKey is the key visitors are throttled by: the visitor's IP, or — when the IP is
 // a proxy shared by everyone — the individual connection.
 func postKey(s ssh.Session) string {
 	ip := remoteIP(s)

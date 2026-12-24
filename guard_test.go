@@ -218,3 +218,23 @@ func TestLogLinesAreClean(t *testing.T) {
 		t.Fatalf("log line = %q", got)
 	}
 }
+
+func TestOneConnectionLeavesRoomForOthersAtItsAddress(t *testing.T) {
+	_, dial := serveSSH(t, wish.WithMiddleware(cliMiddleware,
+		rateLimitMiddleware(newLimiter(2, time.Minute), newLimiter(6, time.Minute))))
+	busy := dial()
+	for i := range 10 {
+		if err := newSession(t, busy).Run("whoami"); (err == nil) != (i < 2) {
+			t.Fatalf("session %d on one connection: %v", i+1, err)
+		}
+	}
+	// Only the two sessions it was given count for the address, so four are left.
+	for i := range 4 {
+		if err := newSession(t, dial()).Run("whoami"); err != nil {
+			t.Fatalf("visitor %d at the same address was refused: %v", i+1, err)
+		}
+	}
+	if err := newSession(t, dial()).Run("whoami"); err == nil {
+		t.Fatal("the address as a whole should still have a limit")
+	}
+}

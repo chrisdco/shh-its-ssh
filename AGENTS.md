@@ -85,8 +85,9 @@ freshly-connected session also pulls an initial snapshot in `Init` (`hubSnapshot
 unset or not writable the store is a no-op (in-memory only) — the app always boots.
 
 **Abuse protection** (`ratelimit.go`): `rateLimitMiddleware` rejects an IP that
-opens more than `connsPerMin` connections/minute (proxy/NAT addresses get the
-larger `sharedConnsPerMin`, see Content plumbing); `hub.post` throttles posts per
+opens more than `connsPerMin` sessions/minute (behind a proxy/NAT address that
+limit is per connection, plus a larger `sharedConnsPerMin` for the whole address,
+see Content plumbing); `hub.post` throttles posts per
 key (`postsPerMin`); the model enforces a per-session `postCooldown`. `limiter` is
 a generic per-key sliding window reused for both, and sweeps stale keys past
 `maxTrackedKeys`.
