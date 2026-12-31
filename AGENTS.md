@@ -76,8 +76,9 @@ and entries are persisted (see below).
 
 `teaMiddleware` calls `hub.join(p)` before running the program and `hub.leave(p)`
 after. Any change (join/leave/post) calls `hub.broadcast`, which sends a `hubMsg`
-snapshot to every program. Sends run in their own goroutines because a program
-that hasn't started `Run()` yet would block on its unbuffered message channel. A
+snapshot to every program. Each program has one `feed` goroutine and at most one
+waiting snapshot, the newest, because a send blocks while the program is busy or
+hasn't started `Run()` yet. A
 freshly-connected session also pulls an initial snapshot in `Init` (`hubSnapshotCmd`).
 
 **Persistence** (`store.go`): on join/post the visit count + entries are written
@@ -85,15 +86,18 @@ freshly-connected session also pulls an initial snapshot in `Init` (`hubSnapshot
 unset or not writable the store is a no-op (in-memory only) — the app always boots.
 
 **Abuse protection** (`ratelimit.go`): `rateLimitMiddleware` rejects an IP that
-opens more than `connsPerMin` connections/minute (proxy/NAT addresses get the
-larger `sharedConnsPerMin`, see Content plumbing); `hub.post` throttles posts per
+opens more than `connsPerMin` sessions/minute (behind a proxy/NAT address that
+limit is per connection, plus a larger `sharedConnsPerMin` for the whole address,
+see Content plumbing); `hub.post` throttles posts per
 key (`postsPerMin`); the model enforces a per-session `postCooldown`. `limiter` is
 a generic per-key sliding window reused for both, and sweeps stale keys past
 `maxTrackedKeys`.
 
-`guard.go` bounds a single client: command length, bytes sent per connection,
-claimed window size (use `windowSize`, never `pty.Window` directly), and a hard
-close just after `maxTimeout`.
+`guard.go` bounds a single client (and `maxOpenFiles` an SFTP session): command length, bytes sent per connection,
+claimed window size (use `windowSize`, never `pty.Window` directly), how fast key
+presses and resizes are handled (`pacer`), how long and how many connections may
+wait without starting a session (`lobby`; `rateLimitMiddleware` lets them out), and
+a hard close just after `maxTimeout`.
 
 The model handles `hubMsg` by storing the snapshot in `m.presence`; the home
 screen shows a live count and `pageGuestbook` renders the wall + a text input

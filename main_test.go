@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -443,4 +444,55 @@ func TestPastedMarkStopsAtTheLimit(t *testing.T) {
 	if n := len([]rune(next.(model).input)); n != maxGuestLen {
 		t.Fatalf("got %d characters, want %d", n, maxGuestLen)
 	}
+}
+
+// A program that is not reading must cost one waiting send, however much
+// happens meanwhile, and then see the latest state.
+func TestSlowProgramsGetOnlyTheLatestState(t *testing.T) {
+	h := newHub(newStore())
+	seen := make(chan hubState, 100)
+	p := tea.NewProgram(hubWatcher{seen}, tea.WithInput(nil), tea.WithOutput(io.Discard))
+	h.join(p) // not running yet
+	before := runtime.NumGoroutine()
+	for range 200 {
+		h.broadcast()
+	}
+	h.mu.Lock()
+	h.visits = 1234
+	h.mu.Unlock()
+	h.broadcast()
+	if n := runtime.NumGoroutine() - before; n > 5 {
+		t.Errorf("%d goroutines are waiting on one program", n)
+	}
+
+	done := make(chan struct{})
+	go func() { _, _ = p.Run(); close(done) }()
+	for deadline := time.After(3 * time.Second); ; {
+		select {
+		case st := <-seen:
+			if st.visits != 1234 {
+				continue
+			}
+		case <-deadline:
+			t.Fatal("the latest state never arrived")
+		}
+		break
+	}
+	h.leave(p)
+	p.Quit()
+	<-done
+}
+
+type hubWatcher struct{ seen chan hubState }
+
+func (w hubWatcher) Init() tea.Cmd { return nil }
+func (w hubWatcher) View() string  { return "" }
+func (w hubWatcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if st, ok := msg.(hubMsg); ok {
+		select {
+		case w.seen <- hubState(st):
+		default:
+		}
+	}
+	return w, nil
 }

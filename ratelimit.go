@@ -85,21 +85,24 @@ func remoteIP(s ssh.Session) string {
 
 // rateLimitMiddleware rejects a session when its source IP has opened too many
 // connections in the recent window. Connections from a shared (proxy/NAT)
-// address are counted against the much larger `shared` budget instead, so one
-// busy minute behind the proxy can't lock everyone out.
+// address each get the same limit to themselves, and together count against the
+// much larger `shared` budget, so one busy minute behind the proxy can't lock
+// everyone out.
 func rateLimitMiddleware(perIP, shared *limiter) wish.Middleware {
 	return func(next ssh.Handler) ssh.Handler {
 		return func(s ssh.Session) {
 			ip := remoteIP(s)
-			l := perIP
-			if isSharedAddr(ip) {
-				l = shared
+			// postKey is the IP, or the single connection at a shared address.
+			ok := perIP.allow(postKey(s))
+			if ok && isSharedAddr(ip) {
+				ok = shared.allow(ip)
 			}
-			if !l.allow(ip) {
+			if !ok {
 				_, _ = fmt.Fprintln(s.Stderr(), "Too many connections from your address — please try again in a minute.")
 				_ = s.Exit(1)
 				return
 			}
+			sessionStarted(s)
 			next(s)
 		}
 	}

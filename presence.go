@@ -37,7 +37,7 @@ type hubMsg hubState
 // dir is configured, so they survive restarts.
 type hub struct {
 	mu       sync.Mutex
-	programs map[*tea.Program]struct{}
+	programs map[*tea.Program]chan hubState // the newest state each has yet to see
 	entries  []guestEntry
 	visits   int
 	posts    *limiter
@@ -49,7 +49,7 @@ type hub struct {
 func newHub(st *store) *hub {
 	visits, entries := st.load()
 	return &hub{
-		programs: map[*tea.Program]struct{}{},
+		programs: map[*tea.Program]chan hubState{},
 		entries:  entries,
 		visits:   visits,
 		posts:    newLimiter(postsPerMin, time.Minute),
@@ -72,19 +72,27 @@ func (h *hub) snapshot() hubState {
 	return h.stateLocked()
 }
 
-// broadcast pushes the current state to every program. Sends run in their own
-// goroutines: a program that hasn't started Run() yet would otherwise block the
-// caller on its unbuffered message channel.
+// broadcast hands the current state to every program's feed, in place of one
+// still waiting there, so it never blocks and a slow program misses only steps
+// in between.
 func (h *hub) broadcast() {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	st := h.stateLocked()
-	progs := make([]*tea.Program, 0, len(h.programs))
-	for p := range h.programs {
-		progs = append(progs, p)
+	for _, next := range h.programs {
+		select {
+		case <-next:
+		default:
+		}
+		next <- st
 	}
-	h.mu.Unlock()
-	for _, p := range progs {
-		go p.Send(hubMsg(st))
+}
+
+// feed sends a program its states, one at a time. Send blocks until the program
+// takes it or has ended.
+func feed(p *tea.Program, next <-chan hubState) {
+	for st := range next {
+		p.Send(hubMsg(st))
 	}
 }
 
@@ -98,8 +106,10 @@ func (h *hub) save() {
 }
 
 func (h *hub) join(p *tea.Program) {
+	next := make(chan hubState, 1)
+	go feed(p, next)
 	h.mu.Lock()
-	h.programs[p] = struct{}{}
+	h.programs[p] = next
 	h.visits++
 	h.mu.Unlock()
 	h.save()
@@ -108,7 +118,10 @@ func (h *hub) join(p *tea.Program) {
 
 func (h *hub) leave(p *tea.Program) {
 	h.mu.Lock()
-	delete(h.programs, p)
+	if next, ok := h.programs[p]; ok {
+		close(next)
+		delete(h.programs, p)
+	}
 	h.mu.Unlock()
 	h.broadcast()
 }
@@ -150,7 +163,7 @@ func presenceLine(n int) string {
 	}
 }
 
-// postKey is the guestbook throttle key: the visitor's IP, or — when the IP is
+// postKey is the key visitors are throttled by: the visitor's IP, or — when the IP is
 // a proxy shared by everyone — the individual connection.
 func postKey(s ssh.Session) string {
 	ip := remoteIP(s)
@@ -207,8 +220,9 @@ func teaMiddleware(h *hub) wish.Middleware {
 				next(s)
 				return
 			}
+			pace := pacerOf(s)
 			p := tea.NewProgram(newModel(s, pty, h),
-				tea.WithInput(s), tea.WithOutput(s), tea.WithAltScreen())
+				tea.WithInput(pacedInput{s, pace}), tea.WithOutput(s), tea.WithAltScreen())
 
 			ctx, cancel := context.WithCancel(s.Context())
 			go func() {
@@ -222,6 +236,7 @@ func teaMiddleware(h *hub) wish.Middleware {
 							winCh = nil
 							continue
 						}
+						pace.wait(ctx, resizeCost)
 						width, height := windowSize(w)
 						p.Send(tea.WindowSizeMsg{Width: width, Height: height})
 					}
