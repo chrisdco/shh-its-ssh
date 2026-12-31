@@ -10,7 +10,7 @@ require (
 	github.com/charmbracelet/ssh v0.0.0-20250826160808-ebfa259c7309
 	github.com/charmbracelet/wish v1.4.8
 	github.com/muesli/termenv v0.16.0
-	github.com/pkg/sftp v1.13.10
+	github.com/pkg/sftp v1.13.13
 	golang.org/x/crypto v0.62.0
 	rsc.io/qr v0.2.0
 )
